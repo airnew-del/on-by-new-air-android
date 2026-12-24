@@ -1,0 +1,6 @@
+{
+  "name": "ON by New Air",
+  "description": "ON, la messagerie instantanée et plateforme de chaînes éducatives éditée par New Air.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

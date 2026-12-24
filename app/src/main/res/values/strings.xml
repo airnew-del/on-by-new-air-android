@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">ON by New Air</string>
+    <string name="brand_short">ON</string>
+    <string name="by_new_air">by New Air</string>
+    <string name="from_new_air">from New Air</string>
+    <string name="onboard_title">Reste connecté à ceux qui comptent</string>
+    <string name="onboard_sub">Messages, vocaux, groupes, chaînes éducatives et épreuves au même endroit.</string>
+    <string name="start_btn">Commencer</string>
+    <string name="already_account_btn">J\'ai déjà un compte</string>
+    <string name="tab_discussions">Discussions</string>
+    <string name="tab_channels">Chaînes</string>
+    <string name="tab_library">Biblio</string>
+    <string name="tab_community">Communauté</string>
+    <string name="tab_notifications">Alertes</string>
+    <string name="tab_jeanne">Jeanne</string>
+    <string name="search_hint">Rechercher une discussion, chaîne ou membre</string>
+    <string name="no_discussions">Aucune discussion</string>
+    <string name="no_discussions_sub">Explore les Chaînes ou la Communauté pour commencer</string>
+    <string name="channels_title">Chaînes éducatives &amp; Groupes</string>
+    <string name="channels_sub">Cours, épreuves d\'enseignants et communautés d\'élèves</string>
+    <string name="library_title">Bibliothèque d\'Épreuves</string>
+    <string name="library_sub">Sous-systèmes Francophone &amp; Anglophone</string>
+    <string name="jeanne_title">Jeanne IA</string>
+    <string name="jeanne_placeholder">Pose ta question à Jeanne...</string>
+    <string name="notifications_title">Notifications</string>
+    <string name="profile_title">Mon Profil</string>
+    <string name="logout">Déconnexion</string>
+    <string name="terms">Conditions d\'utilisation</string>
+    <string name="privacy">Politique de confidentialité</string>
+    <string name="ai_setup_notice">Connectez Firebase AI Logic pour activer les réponses Gemini en direct. Mode guide local actif.</string>
+</resources>
