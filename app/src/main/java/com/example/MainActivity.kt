@@ -3,33 +3,50 @@ package com.example
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewAssetLoader
 import com.example.notifications.OnNotificationHelper
 import com.example.notifications.OneSignalManager
@@ -45,10 +62,15 @@ import java.lang.ref.WeakReference
 class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var swipeRefresh: SwipeRefreshLayout
+    private lateinit var offlineView: LinearLayout
+
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var usingLocalAssets: Boolean = false
     private var webPageLoaded: Boolean = false
+    private var keepSplashOnScreen: Boolean = true
+    private var mainFrameFailed: Boolean = false
     private var pendingOpenNotificationJson: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -123,12 +145,17 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
         val darkBarColor = Color.parseColor("#0B0B10")
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(darkBarColor),
             navigationBarStyle = SystemBarStyle.dark(darkBarColor),
         )
         super.onCreate(savedInstanceState)
+
+        // Release branded splash smoothly once page renders (or after short timeout on slow networks)
+        splashScreen.setKeepOnScreenCondition { keepSplashOnScreen }
+        mainHandler.postDelayed({ keepSplashOnScreen = false }, 1400L)
 
         activeInstance = WeakReference(this)
 
@@ -176,11 +203,40 @@ class MainActivity : ComponentActivity() {
 
             addJavascriptInterface(AndroidBridge(applicationContext), "AndroidBridge")
 
+            setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+                startNativeDownload(url, userAgent, contentDisposition, mimetype)
+            }
+
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    mainFrameFailed = false
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    keepSplashOnScreen = false
+                    swipeRefresh.isRefreshing = false
+                    if (!mainFrameFailed) {
+                        offlineView.visibility = View.GONE
+                        swipeRefresh.visibility = View.VISIBLE
+                    }
                     webPageLoaded = true
                     flushPendingNotificationOpen()
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?,
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        mainFrameFailed = true
+                        keepSplashOnScreen = false
+                        swipeRefresh.isRefreshing = false
+                        offlineView.visibility = View.VISIBLE
+                    }
                 }
 
                 override fun shouldInterceptRequest(
@@ -249,19 +305,33 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // Pull-to-refresh only activates when WebView is strictly at scroll top
+        swipeRefresh = SwipeRefreshLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+            setColorSchemeColors(0xFFFF5A6E.toInt(), 0xFF0A84FF.toInt())
+            setProgressBackgroundColorSchemeColor(Color.parseColor("#14141D"))
+            setOnChildScrollUpCallback { _, _ -> webView.canScrollVertically(-1) }
+            setOnRefreshListener {
+                mainFrameFailed = false
+                webView.reload()
+            }
+            addView(webView)
+        }
+
+        // Native offline fallback screen (hidden during normal browsing -> zero overlay on WebView)
+        offlineView = buildOfflineFallbackView(darkBarColor)
+
         val container = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
             setBackgroundColor(darkBarColor)
-            addView(
-                webView,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                ),
-            )
+            addView(swipeRefresh)
+            addView(offlineView)
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
@@ -300,6 +370,121 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun buildOfflineFallbackView(bgColor: Int): LinearLayout {
+        val dp = { value: Int -> (value * resources.displayMetrics.density).toInt() }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setBackgroundColor(bgColor)
+            setPadding(dp(32), dp(32), dp(32), dp(32))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+
+            addView(
+                ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.img_on_logo)
+                    contentDescription = getString(R.string.app_name)
+                    layoutParams = LinearLayout.LayoutParams(dp(84), dp(84)).apply {
+                        bottomMargin = dp(20)
+                    }
+                },
+            )
+
+            addView(
+                TextView(this@MainActivity).apply {
+                    text = "Connexion impossible"
+                    setTextColor(Color.WHITE)
+                    textSize = 20f
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                },
+            )
+
+            addView(
+                TextView(this@MainActivity).apply {
+                    text = "Vérifiez votre connexion Internet puis réessayez."
+                    setTextColor(Color.parseColor("#B0B3C2"))
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        topMargin = dp(8)
+                        bottomMargin = dp(24)
+                    }
+                },
+            )
+
+            addView(
+                Button(this@MainActivity).apply {
+                    text = "Réessayer"
+                    isAllCaps = false
+                    setTextColor(Color.WHITE)
+                    textSize = 15f
+                    typeface = Typeface.DEFAULT_BOLD
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#F43F5E"))
+                        cornerRadius = dp(24).toFloat()
+                    }
+                    setPadding(dp(28), dp(12), dp(28), dp(12))
+                    minimumHeight = dp(48)
+                    setOnClickListener {
+                        mainFrameFailed = false
+                        visibility = View.GONE
+                        val currentUrl = webView.url?.takeIf { it.isNotBlank() }
+                        webView.loadUrl(
+                            currentUrl ?: if (usingLocalAssets) localEntryUrl else hostedFallbackUrl,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun startNativeDownload(
+        url: String,
+        userAgent: String,
+        contentDisposition: String,
+        mimetype: String,
+        customFileName: String? = null,
+    ) {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            openExternalUri(Uri.parse(url))
+            return
+        }
+
+        val resolvedName = customFileName?.takeIf { it.isNotBlank() }
+            ?: URLUtil.guessFileName(url, contentDisposition, mimetype)
+
+        try {
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(resolvedName)
+                setDescription("Téléchargement via ON by New Air")
+                if (mimetype.isNotBlank()) setMimeType(mimetype)
+                if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
+                CookieManager.getInstance().getCookie(url)?.let { cookie ->
+                    addRequestHeader("Cookie", cookie)
+                }
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, resolvedName)
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    @Suppress("DEPRECATION")
+                    allowScanningByMediaScanner()
+                }
+            }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(this, "Téléchargement : $resolvedName", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Impossible de télécharger ce fichier.", Toast.LENGTH_SHORT).show()
+            openExternalUri(Uri.parse(url))
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -321,6 +506,8 @@ class MainActivity : ComponentActivity() {
             put("messageId", intent?.getStringExtra(OnNotificationHelper.EXTRA_MESSAGE_ID).orEmpty())
             put("channelId", intent?.getStringExtra(OnNotificationHelper.EXTRA_CHANNEL_ID).orEmpty())
             put("statusId", intent?.getStringExtra(OnNotificationHelper.EXTRA_STATUS_ID).orEmpty())
+            put("moodId", intent?.getStringExtra(OnNotificationHelper.EXTRA_MOOD_ID).orEmpty())
+            put("pollId", intent?.getStringExtra(OnNotificationHelper.EXTRA_POLL_ID).orEmpty())
             put("senderUid", intent?.getStringExtra(OnNotificationHelper.EXTRA_SENDER_UID).orEmpty())
         }.toString()
 
@@ -499,6 +686,20 @@ class MainActivity : ComponentActivity() {
                 val quoted = JSONObject.quote(subscriptionId)
                 activeInstance?.get()?.evaluateJsSafely(
                     "window.__onOneSignalRegistered && window.__onOneSignalRegistered($quoted);",
+                )
+            }
+        }
+
+        fun enqueueDownload(url: String, fileName: String, mimeType: String) {
+            mainHandler.post {
+                val act = activeInstance?.get() ?: return@post
+                val ua = if (act::webView.isInitialized) act.webView.settings.userAgentString.orEmpty() else ""
+                act.startNativeDownload(
+                    url = url,
+                    userAgent = ua,
+                    contentDisposition = "",
+                    mimetype = mimeType,
+                    customFileName = fileName.ifBlank { null },
                 )
             }
         }

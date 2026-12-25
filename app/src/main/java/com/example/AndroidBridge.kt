@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import android.webkit.JavascriptInterface
 import com.example.notifications.OnNotificationHelper
 import com.example.notifications.OneSignalManager
@@ -66,6 +67,13 @@ class AndroidBridge(
                     .trim()
                 if (!targetUrl.startsWith("https://")) return@execute
 
+                if (obj.optString("senderAvatar").isBlank()) {
+                    val fallbackAvatar = obj.optString("imageUrl")
+                        .ifBlank { obj.optString("avatarUrl") }
+                        .ifBlank { OnNotificationHelper.DEFAULT_AVATAR_URL }
+                    obj.put("senderAvatar", fallbackAvatar)
+                }
+
                 val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 5000
@@ -74,7 +82,7 @@ class AndroidBridge(
                     setRequestProperty("Content-Type", "application/json")
                 }
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(raw)
+                    writer.write(obj.toString())
                     writer.flush()
                 }
                 conn.responseCode
@@ -83,6 +91,33 @@ class AndroidBridge(
                 // Async background relay errors must never impact WebView responsiveness
             }
         }
+    }
+
+    @JavascriptInterface
+    fun shareContent(title: String, text: String, url: String) {
+        val parts = listOf(text.trim(), url.trim()).filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return
+        val shareText = parts.joinToString("\n")
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title.trim())
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        val chooser = Intent.createChooser(sendIntent, title.ifBlank { "Partager via" }).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(chooser)
+        } catch (_: Exception) {
+            // No share target available
+        }
+    }
+
+    @JavascriptInterface
+    fun downloadFile(url: String, fileName: String, mimeType: String) {
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) return
+        MainActivity.enqueueDownload(cleanUrl, fileName.trim(), mimeType.trim())
     }
 
     private fun fetchAndPersistFcmToken() {

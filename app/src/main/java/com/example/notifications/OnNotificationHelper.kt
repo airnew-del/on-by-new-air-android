@@ -32,7 +32,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 data class OnPushPayload(
-    val kind: String, // "dm", "group", "channel", "status"
+    val kind: String, // "dm", "group", "channel", "status", "mood", "streak", "poll", "comment", "reaction"
     val chatId: String,
     val messageId: String,
     val senderUid: String,
@@ -45,19 +45,23 @@ data class OnPushPayload(
     val channelId: String,
     val isVerified: Boolean,
     val statusId: String,
-    val mediaType: String, // "text", "voice", "audio", "image", "photo", "video", "document", "file", "quiz"
+    val mediaType: String, // "text", "voice", "audio", "image", "photo", "video", "document", "file", "quiz", "poll"
     val fileName: String,
     val duration: String,
     val rawText: String,
     val suggestion: String,
     val relayUrl: String,
     val timestamp: Long,
+    val streakDays: Int = 0,
+    val streakExpiring: Boolean = false,
+    val moodId: String = "",
+    val pollId: String = "",
 ) {
     val notificationId: Int
         get() = chatId.hashCode()
 
     val isGroupOrChannel: Boolean
-        get() = kind == "group" || kind == "channel"
+        get() = kind == "group" || kind == "channel" || (kind == "poll" && (groupName.isNotBlank() || channelName.isNotBlank()))
 
     fun formattedPreview(): String {
         val cleanText = rawText.trim()
@@ -68,8 +72,27 @@ data class OnPushPayload(
                 media == "video" && cleanText.isBlank() -> "🎥 Vidéo en statut"
                 media in listOf("voice", "audio") && cleanText.isBlank() -> formatVoice(duration)
                 cleanText.isNotBlank() -> truncate(cleanText, 85)
-                else -> "📷 Nouveau statut"
+                else -> "👀 Nouveau statut"
             }
+            "mood" -> if (cleanText.isNotBlank()) truncate(cleanText, 85) else "💭 Nouvelle humeur"
+            "streak" -> when {
+                cleanText.isNotBlank() -> truncate(cleanText, 85)
+                streakExpiring && streakDays > 0 -> "⏳ Ta flamme de $streakDays jours va expirer ! Écris vite 🔥"
+                streakExpiring -> "⏳ Ta flamme va expirer bientôt ! Écris vite 🔥"
+                streakDays > 0 -> "🔥 Flamme de $streakDays jours maintenue !"
+                else -> "🔥 Continue ta série de messages !"
+            }
+            "poll" -> when {
+                cleanText.isBlank() -> "📊 Nouveau sondage"
+                cleanText.contains("📊") || cleanText.startsWith("Sondage", ignoreCase = true) -> truncate(cleanText, 85)
+                else -> "📊 Sondage · ${truncate(cleanText, 72)}"
+            }
+            "comment" -> when {
+                cleanText.isBlank() -> "💬 Nouveau commentaire"
+                cleanText.startsWith("💬") -> truncate(cleanText, 85)
+                else -> "💬 ${truncate(cleanText, 80)}"
+            }
+            "reaction" -> if (cleanText.isNotBlank()) truncate(cleanText, 85) else "❤️ Nouvelle réaction"
             "channel" -> when {
                 media == "document" || media == "file" -> {
                     val label = if (fileName.isNotBlank()) "📄 Document : $fileName" else "📄 Épreuve / Document"
@@ -77,6 +100,7 @@ data class OnPushPayload(
                 }
                 media == "video" -> if (cleanText.isNotBlank()) "🎥 Cours vidéo · ${truncate(cleanText, 65)}" else "🎥 Cours vidéo"
                 media == "quiz" -> if (cleanText.isNotBlank()) "❓ Quiz · ${truncate(cleanText, 70)}" else "❓ Nouveau quiz"
+                media == "poll" -> if (cleanText.isNotBlank()) "📊 Sondage · ${truncate(cleanText, 70)}" else "📊 Nouveau sondage"
                 media in listOf("image", "photo") -> if (cleanText.isNotBlank()) "📷 Photo · ${truncate(cleanText, 70)}" else "📷 Photo"
                 media in listOf("voice", "audio") -> formatVoice(duration)
                 else -> truncate(cleanText.ifBlank { "Nouvelle publication" }, 85)
@@ -85,6 +109,7 @@ data class OnPushPayload(
                 media in listOf("voice", "audio") -> formatVoice(duration)
                 media in listOf("image", "photo") -> if (cleanText.isNotBlank()) "📷 Photo · ${truncate(cleanText, 70)}" else "📷 Photo"
                 media == "video" -> if (cleanText.isNotBlank()) "🎥 Vidéo · ${truncate(cleanText, 70)}" else "🎥 Vidéo"
+                media == "poll" -> if (cleanText.isNotBlank()) "📊 Sondage · ${truncate(cleanText, 70)}" else "📊 Nouveau sondage"
                 media == "document" || media == "file" -> {
                     if (fileName.isNotBlank()) "📄 Document : $fileName" else "📄 Document"
                 }
@@ -114,8 +139,13 @@ data class OnPushPayload(
             val kind = obj.optString("kind", obj.optString("type", "dm")).lowercase().let {
                 when (it) {
                     "group", "grp", "groupe" -> "group"
-                    "channel", "chan", "chaine", "chaîne" -> "channel"
+                    "channel", "chan", "chaine", "chaîne", "community", "communaute", "communauté" -> "channel"
                     "status", "statut" -> "status"
+                    "mood", "humeur", "note" -> "mood"
+                    "streak", "flamme", "streaks" -> "streak"
+                    "poll", "sondage", "vote" -> "poll"
+                    "comment", "commentaire" -> "comment"
+                    "reaction", "réaction", "like" -> "reaction"
                     else -> "dm"
                 }
             }
@@ -129,10 +159,16 @@ data class OnPushPayload(
             val channelName = obj.optString("channelName").ifBlank { if (kind == "channel") title.orEmpty() else "" }
             val channelId = obj.optString("channelId")
             val statusId = obj.optString("statusId")
+            val moodId = obj.optString("moodId")
+            val pollId = obj.optString("pollId")
+            val streakDays = obj.optInt("streakDays", obj.optInt("streakCount", 0)).coerceAtLeast(0)
+            val streakExpiring = obj.optBoolean("streakExpiring", obj.optBoolean("expiringSoon", false))
             val chatId = obj.optString("chatId")
                 .ifBlank { obj.optString("conversationId") }
                 .ifBlank { if (kind == "channel" && channelId.isNotBlank()) "chan_$channelId" else "" }
                 .ifBlank { if (kind == "status" && statusId.isNotBlank()) "status_$statusId" else "" }
+                .ifBlank { if (kind == "mood" && moodId.isNotBlank()) "mood_$moodId" else "" }
+                .ifBlank { if (kind == "poll" && pollId.isNotBlank()) "poll_$pollId" else "" }
                 .ifBlank { "${kind}_${senderUid.ifBlank { senderName }}" }
 
             val rawText = obj.optString("text")
@@ -143,6 +179,11 @@ data class OnPushPayload(
             val defaultSuggestion = when (kind) {
                 "channel" -> "Merci !"
                 "status" -> "Super !"
+                "mood" -> "Répondre"
+                "streak" -> "Salut !"
+                "poll" -> "Bien vu !"
+                "comment" -> "Merci !"
+                "reaction" -> "Super !"
                 else -> "Bien reçu !"
             }
             val suggestion = obj.optString("suggestion")
@@ -160,7 +201,9 @@ data class OnPushPayload(
                 messageId = obj.optString("messageId").ifBlank { obj.optString("msgId") },
                 senderUid = senderUid,
                 senderName = senderName,
-                senderAvatar = obj.optString("senderAvatar").ifBlank { obj.optString("avatarUrl") },
+                senderAvatar = obj.optString("senderAvatar")
+                    .ifBlank { obj.optString("imageUrl") }
+                    .ifBlank { obj.optString("avatarUrl") },
                 groupName = groupName,
                 groupAvatar = obj.optString("groupAvatar"),
                 channelName = channelName,
@@ -175,6 +218,10 @@ data class OnPushPayload(
                 suggestion = suggestion,
                 relayUrl = obj.optString("relayUrl"),
                 timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                streakDays = streakDays,
+                streakExpiring = streakExpiring,
+                moodId = moodId,
+                pollId = pollId,
             )
         }
     }
@@ -186,7 +233,8 @@ object OnNotificationHelper {
     const val SUPABASE_PUSH_URL = "https://tfcbmgqcdjvbrpsehthk.supabase.co/functions/v1/send-push"
     const val DEFAULT_AVATAR_URL = "https://on-newair.web.app/icon-512.png"
 
-    const val CHANNEL_ID = "on_messages_high"
+    const val CHANNEL_ID = "on_messages_high_v2"
+    private const val LEGACY_CHANNEL_ID = "on_messages_high"
     private const val CHANNEL_NAME = "Messages & Alertes ON"
     private const val CHANNEL_DESC = "Notifications prioritaires des discussions, groupes, chaînes et statuts."
     private const val PREFS_HISTORY = "on_notif_history_store"
@@ -207,6 +255,8 @@ object OnNotificationHelper {
     const val EXTRA_SENDER_NAME = "extra_sender_name"
     const val EXTRA_CHANNEL_ID = "extra_channel_id"
     const val EXTRA_STATUS_ID = "extra_status_id"
+    const val EXTRA_MOOD_ID = "extra_mood_id"
+    const val EXTRA_POLL_ID = "extra_poll_id"
     const val EXTRA_SUGGESTION = "extra_suggestion"
     const val EXTRA_RELAY_URL = "extra_relay_url"
     const val EXTRA_NOTIF_ID = "extra_notif_id"
@@ -214,13 +264,27 @@ object OnNotificationHelper {
 
     private val VIBRATION_PATTERN = longArrayOf(0L, 250L, 100L, 250L)
 
+    private fun getNotificationSoundUri(context: Context): android.net.Uri {
+        return try {
+            android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.on_notif_chime}")
+        } catch (_: Exception) {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        }
+    }
+
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        // Clean up legacy channel so users don't see duplicate channels in Android settings
+        try {
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        } catch (_: Exception) {
+            // Ignore
+        }
+        val soundUri = getNotificationSoundUri(context)
         val audioAttributes = AudioAttributes.Builder()
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .build()
 
         val channel = NotificationChannel(
@@ -259,12 +323,39 @@ object OnNotificationHelper {
                 if (payload.isVerified) "$base ✓" else base
             }
             "status" -> "${payload.senderName.ifBlank { "Membre" }} • Nouveau statut"
+            "mood" -> "${payload.senderName.ifBlank { "Membre" }} • Humeur"
+            "streak" -> {
+                val base = payload.senderName.ifBlank { "ON by New Air" }
+                when {
+                    payload.streakExpiring && payload.streakDays > 0 -> "$base · ⏳ 🔥 ${payload.streakDays}"
+                    payload.streakDays > 0 -> "$base · 🔥 ${payload.streakDays}"
+                    else -> "$base · 🔥"
+                }
+            }
+            "poll" -> when {
+                payload.channelName.isNotBlank() -> payload.channelName
+                payload.groupName.isNotBlank() -> payload.groupName
+                else -> "${payload.senderName.ifBlank { "Communauté" }} • Sondage"
+            }
+            "comment" -> when {
+                payload.channelName.isNotBlank() -> payload.channelName
+                payload.groupName.isNotBlank() -> payload.groupName
+                else -> "${payload.senderName.ifBlank { "Membre" }} • Commentaire"
+            }
+            "reaction" -> when {
+                payload.channelName.isNotBlank() -> payload.channelName
+                payload.groupName.isNotBlank() -> payload.groupName
+                else -> "${payload.senderName.ifBlank { "Membre" }} • Réaction"
+            }
             else -> payload.senderName.ifBlank { "ON by New Air" }
         }
 
         val avatarUrl = when (payload.kind) {
             "group" -> payload.groupAvatar.ifBlank { payload.senderAvatar }
             "channel" -> payload.channelAvatar.ifBlank { payload.senderAvatar }
+            "poll", "comment", "reaction" -> payload.channelAvatar
+                .ifBlank { payload.groupAvatar }
+                .ifBlank { payload.senderAvatar }
             else -> payload.senderAvatar
         }.ifBlank { DEFAULT_AVATAR_URL }
         val avatarBitmap = loadCircularAvatar(context, avatarUrl)
@@ -282,16 +373,12 @@ object OnNotificationHelper {
 
         val mePerson = Person.Builder().setName("Moi").build()
         val style = NotificationCompat.MessagingStyle(mePerson)
-        when (payload.kind) {
-            "group" -> {
+        when {
+            payload.isGroupOrChannel -> {
                 style.setGroupConversation(true)
                 style.setConversationTitle(conversationTitle)
             }
-            "channel" -> {
-                style.setGroupConversation(true)
-                style.setConversationTitle(conversationTitle)
-            }
-            "status" -> {
+            payload.kind in listOf("status", "mood", "streak", "poll", "comment", "reaction") -> {
                 style.setGroupConversation(false)
                 style.setConversationTitle(conversationTitle)
             }
@@ -325,6 +412,8 @@ object OnNotificationHelper {
             putExtra(EXTRA_MESSAGE_ID, payload.messageId)
             putExtra(EXTRA_CHANNEL_ID, payload.channelId)
             putExtra(EXTRA_STATUS_ID, payload.statusId)
+            putExtra(EXTRA_MOOD_ID, payload.moodId)
+            putExtra(EXTRA_POLL_ID, payload.pollId)
             putExtra(EXTRA_SENDER_UID, payload.senderUid)
         }
         val contentPendingIntent = PendingIntent.getActivity(
@@ -373,11 +462,29 @@ object OnNotificationHelper {
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_THUMBS_UP)
             .build()
 
-        // Action 3: One-tap Quick Suggestion Reply
+        // Action 3: Mark as Read
+        val markReadPendingIntent = buildActionPendingIntent(
+            context = context,
+            action = ACTION_MARK_READ,
+            requestCode = notifId * 10 + 3,
+            payload = payload,
+            conversationTitle = conversationTitle,
+            mutable = false,
+        )
+        val markReadAction = NotificationCompat.Action.Builder(
+            0,
+            "Marquer comme lu",
+            markReadPendingIntent,
+        )
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+            .setShowsUserInterface(false)
+            .build()
+
+        // Action 4: One-tap Quick Suggestion Reply
         val quickPendingIntent = buildActionPendingIntent(
             context = context,
             action = ACTION_QUICK_SUGGESTION,
-            requestCode = notifId * 10 + 3,
+            requestCode = notifId * 10 + 4,
             payload = payload,
             conversationTitle = conversationTitle,
             mutable = false,
@@ -392,13 +499,13 @@ object OnNotificationHelper {
         val deletePendingIntent = buildActionPendingIntent(
             context = context,
             action = ACTION_DISMISSED,
-            requestCode = notifId * 10 + 4,
+            requestCode = notifId * 10 + 5,
             payload = payload,
             conversationTitle = conversationTitle,
             mutable = false,
         )
 
-        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val soundUri = getNotificationSoundUri(context)
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_on)
             .setLargeIcon(avatarBitmap)
@@ -418,6 +525,7 @@ object OnNotificationHelper {
             .setContentIntent(contentPendingIntent)
             .setDeleteIntent(deletePendingIntent)
             .addAction(replyAction)
+            .addAction(markReadAction)
             .addAction(reactAction)
             .addAction(quickAction)
 
@@ -449,6 +557,8 @@ object OnNotificationHelper {
             putExtra(EXTRA_SENDER_NAME, payload.senderName)
             putExtra(EXTRA_CHANNEL_ID, payload.channelId)
             putExtra(EXTRA_STATUS_ID, payload.statusId)
+            putExtra(EXTRA_MOOD_ID, payload.moodId)
+            putExtra(EXTRA_POLL_ID, payload.pollId)
             putExtra(EXTRA_SUGGESTION, payload.suggestion)
             putExtra(EXTRA_RELAY_URL, payload.relayUrl)
             putExtra(EXTRA_NOTIF_ID, payload.notificationId)

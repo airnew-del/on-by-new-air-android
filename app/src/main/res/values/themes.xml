@@ -6,4 +6,10 @@
         <item name="android:navigationBarColor">@color/on_bg_dark</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+
+    <style name="Theme.ON.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/on_bg_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/img_on_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.ON</item>
+    </style>
 </resources>

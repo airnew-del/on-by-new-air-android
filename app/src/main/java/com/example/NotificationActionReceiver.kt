@@ -24,6 +24,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val senderName = intent.getStringExtra(OnNotificationHelper.EXTRA_SENDER_NAME).orEmpty()
         val channelId = intent.getStringExtra(OnNotificationHelper.EXTRA_CHANNEL_ID).orEmpty()
         val statusId = intent.getStringExtra(OnNotificationHelper.EXTRA_STATUS_ID).orEmpty()
+        val moodId = intent.getStringExtra(OnNotificationHelper.EXTRA_MOOD_ID).orEmpty()
+        val pollId = intent.getStringExtra(OnNotificationHelper.EXTRA_POLL_ID).orEmpty()
         val suggestion = intent.getStringExtra(OnNotificationHelper.EXTRA_SUGGESTION).orEmpty().ifBlank { "Bien reçu !" }
         val relayUrl = intent.getStringExtra(OnNotificationHelper.EXTRA_RELAY_URL).orEmpty()
             .ifBlank { OnNotificationHelper.getBridgeString(context, "relay_url") }
@@ -32,9 +34,24 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val title = intent.getStringExtra(OnNotificationHelper.EXTRA_CONVERSATION_TITLE).orEmpty()
 
         when (action) {
-            OnNotificationHelper.ACTION_DISMISSED,
-            OnNotificationHelper.ACTION_MARK_READ,
-            -> {
+            OnNotificationHelper.ACTION_MARK_READ -> {
+                if (chatId.isNotBlank()) OnNotificationHelper.clearHistory(context, chatId)
+                NotificationManagerCompat.from(context).cancel(notifId)
+                val readPayload = JSONObject().apply {
+                    put("action", "mark_read")
+                    put("chatId", chatId)
+                    put("kind", kind)
+                    put("messageId", messageId)
+                    put("channelId", channelId)
+                    put("statusId", statusId)
+                    put("moodId", moodId)
+                    put("pollId", pollId)
+                    put("timestamp", System.currentTimeMillis())
+                }
+                MainActivity.dispatchNotificationAction(readPayload.toString())
+                return
+            }
+            OnNotificationHelper.ACTION_DISMISSED -> {
                 if (chatId.isNotBlank()) OnNotificationHelper.clearHistory(context, chatId)
                 NotificationManagerCompat.from(context).cancel(notifId)
                 return
@@ -57,14 +74,25 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         val appContext = context.applicationContext
 
+        val targetCollection = if (
+            kind in listOf("channel", "status", "poll", "comment") ||
+            (kind == "reaction" && (channelId.isNotBlank() || statusId.isNotBlank() || pollId.isNotBlank()))
+        ) {
+            "postComments"
+        } else {
+            "messages"
+        }
+
         val eventPayload = JSONObject().apply {
             put("action", if (reactionEmoji.isNotEmpty()) "react" else "reply")
-            put("collection", if (kind == "channel" || kind == "status") "postComments" else "messages")
+            put("collection", targetCollection)
             put("chatId", chatId)
             put("kind", kind)
             put("messageId", messageId)
             put("channelId", channelId)
             put("statusId", statusId)
+            put("moodId", moodId)
+            put("pollId", pollId)
             put("targetUid", senderUid)
             put("fromUid", OnNotificationHelper.getBridgeString(appContext, "uid"))
             if (replyText.isNotEmpty()) put("text", replyText)
@@ -96,6 +124,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     suggestion = suggestion,
                     relayUrl = relayUrl,
                     timestamp = System.currentTimeMillis(),
+                    moodId = moodId,
+                    pollId = pollId,
                 )
                 OnNotificationHelper.showWhatsAppStyleNotification(
                     context = appContext,
@@ -119,7 +149,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     writeToFirestoreRest(
                         projectId = projectId,
                         idToken = idToken,
-                        collection = if (kind == "channel" || kind == "status") "postComments" else "messages",
+                        collection = targetCollection,
                         fromUid = fromUid,
                         chatId = chatId,
                         messageId = messageId,
