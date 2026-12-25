@@ -56,6 +56,10 @@ data class OnPushPayload(
     val streakExpiring: Boolean = false,
     val moodId: String = "",
     val pollId: String = "",
+    val musicTitle: String = "",
+    val musicArtist: String = "",
+    val previewUrl: String = "",
+    val albumArt: String = "",
 ) {
     val notificationId: Int
         get() = chatId.hashCode()
@@ -74,7 +78,18 @@ data class OnPushPayload(
                 cleanText.isNotBlank() -> truncate(cleanText, 85)
                 else -> "👀 Nouveau statut"
             }
-            "mood" -> if (cleanText.isNotBlank()) truncate(cleanText, 85) else "💭 Nouvelle humeur"
+            "mood" -> {
+                val trackLabel = listOf(musicTitle.trim(), musicArtist.trim())
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" – ")
+                when {
+                    trackLabel.isNotBlank() && cleanText.isNotBlank() ->
+                        "🎵 ${truncate(trackLabel, 38)} · ${truncate(cleanText, 42)}"
+                    trackLabel.isNotBlank() -> "🎵 ${truncate(trackLabel, 80)}"
+                    cleanText.isNotBlank() -> truncate(cleanText, 85)
+                    else -> "💭 Nouvelle humeur"
+                }
+            }
             "streak" -> when {
                 cleanText.isNotBlank() -> truncate(cleanText, 85)
                 streakExpiring && streakDays > 0 -> "⏳ Ta flamme de $streakDays jours va expirer ! Écris vite 🔥"
@@ -222,6 +237,13 @@ data class OnPushPayload(
                 streakExpiring = streakExpiring,
                 moodId = moodId,
                 pollId = pollId,
+                musicTitle = obj.optString("musicTitle").ifBlank { obj.optString("trackName") },
+                musicArtist = obj.optString("musicArtist").ifBlank { obj.optString("artistName") },
+                previewUrl = obj.optString("previewUrl").takeIf { it.startsWith("https://") }.orEmpty(),
+                albumArt = obj.optString("albumArt")
+                    .ifBlank { obj.optString("artworkUrl100") }
+                    .takeIf { it.startsWith("https://") }
+                    .orEmpty(),
             )
         }
     }
@@ -257,6 +279,9 @@ object OnNotificationHelper {
     const val EXTRA_STATUS_ID = "extra_status_id"
     const val EXTRA_MOOD_ID = "extra_mood_id"
     const val EXTRA_POLL_ID = "extra_poll_id"
+    const val EXTRA_MUSIC_TITLE = "extra_music_title"
+    const val EXTRA_MUSIC_ARTIST = "extra_music_artist"
+    const val EXTRA_PREVIEW_URL = "extra_preview_url"
     const val EXTRA_SUGGESTION = "extra_suggestion"
     const val EXTRA_RELAY_URL = "extra_relay_url"
     const val EXTRA_NOTIF_ID = "extra_notif_id"
@@ -323,7 +348,11 @@ object OnNotificationHelper {
                 if (payload.isVerified) "$base ✓" else base
             }
             "status" -> "${payload.senderName.ifBlank { "Membre" }} • Nouveau statut"
-            "mood" -> "${payload.senderName.ifBlank { "Membre" }} • Humeur"
+            "mood" -> {
+                val base = payload.senderName.ifBlank { "Membre" }
+                if (payload.musicTitle.isNotBlank() || payload.previewUrl.isNotBlank()) "$base • Humeur 🎵"
+                else "$base • Humeur"
+            }
             "streak" -> {
                 val base = payload.senderName.ifBlank { "ON by New Air" }
                 when {
@@ -356,6 +385,7 @@ object OnNotificationHelper {
             "poll", "comment", "reaction" -> payload.channelAvatar
                 .ifBlank { payload.groupAvatar }
                 .ifBlank { payload.senderAvatar }
+            "mood" -> payload.senderAvatar.ifBlank { payload.albumArt }
             else -> payload.senderAvatar
         }.ifBlank { DEFAULT_AVATAR_URL }
         val avatarBitmap = loadCircularAvatar(context, avatarUrl)
@@ -414,6 +444,9 @@ object OnNotificationHelper {
             putExtra(EXTRA_STATUS_ID, payload.statusId)
             putExtra(EXTRA_MOOD_ID, payload.moodId)
             putExtra(EXTRA_POLL_ID, payload.pollId)
+            putExtra(EXTRA_MUSIC_TITLE, payload.musicTitle)
+            putExtra(EXTRA_MUSIC_ARTIST, payload.musicArtist)
+            putExtra(EXTRA_PREVIEW_URL, payload.previewUrl)
             putExtra(EXTRA_SENDER_UID, payload.senderUid)
         }
         val contentPendingIntent = PendingIntent.getActivity(
