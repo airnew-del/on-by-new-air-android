@@ -129,8 +129,8 @@ class AndroidBridge(
                     MainActivity.dispatchFcmToken(token)
                 }
             }
-        } catch (_: Exception) {
-            // Firebase Messaging not configured yet (missing google-services.json)
+        } catch (e: Throwable) {
+            e.printStackTrace()
         }
     }
 }

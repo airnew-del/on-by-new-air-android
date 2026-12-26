@@ -1,9 +1,12 @@
-﻿name: Build Universal Android APK
+name: Build Universal Android APK
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -46,3 +49,13 @@ jobs:
         with:
           name: ON-by-New-Air-universal-release
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Publish APK to GitHub Release v1.0.0
+        uses: softprops/action-gh-release@v2
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        with:
+          tag_name: v1.0.0
+          name: ON by New Air v1.0.0
+          files: app/build/outputs/apk/release/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

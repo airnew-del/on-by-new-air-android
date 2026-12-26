@@ -35,30 +35,39 @@ object OneSignalManager {
 
     fun initialize(context: Context) {
         if (initialized) return
-        val safeContext = context.applicationContext
-        appContext = safeContext
+        try {
+            val safeContext = context.applicationContext
+            appContext = safeContext
 
-        OneSignal.Debug.logLevel = if (BuildConfig.DEBUG) LogLevel.VERBOSE else LogLevel.NONE
-        OneSignal.initWithContext(safeContext, APP_ID)
-        initialized = true
+            OneSignal.Debug.logLevel = if (BuildConfig.DEBUG) LogLevel.VERBOSE else LogLevel.NONE
+            OneSignal.initWithContext(safeContext, APP_ID)
+            initialized = true
 
-        // Register observer and evaluate the current ID immediately in case it was already assigned.
-        OneSignal.User.pushSubscription.addObserver(subscriptionObserver)
-        handleSubscriptionId(OneSignal.User.pushSubscription.id)
+            // Register observer and evaluate the current ID immediately in case it was already assigned.
+            OneSignal.User.pushSubscription.addObserver(subscriptionObserver)
+            handleSubscriptionId(OneSignal.User.pushSubscription.id)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            Log.e(TAG, "OneSignal initialization failed safely: ${e.message}")
+        }
     }
 
     private fun handleSubscriptionId(rawId: String?) {
-        val candidate = rawId.orEmpty().trim()
-        if (candidate.isEmpty() || candidate.startsWith("local-")) return
+        try {
+            val candidate = rawId.orEmpty().trim()
+            if (candidate.isEmpty() || candidate.startsWith("local-")) return
 
-        val isNewRegistration = candidate != registeredSubscriptionId
-        registeredSubscriptionId = candidate
-        appContext?.let { ctx ->
-            OnNotificationHelper.saveBridgeSession(ctx, oneSignalSubId = candidate)
-        }
-        if (isNewRegistration) {
-            Log.i(TAG, "OneSignal device registered with subscription ID: $candidate")
-            MainActivity.dispatchOneSignalSubscriptionId(candidate)
+            val isNewRegistration = candidate != registeredSubscriptionId
+            registeredSubscriptionId = candidate
+            appContext?.let { ctx ->
+                OnNotificationHelper.saveBridgeSession(ctx, oneSignalSubId = candidate)
+            }
+            if (isNewRegistration) {
+                Log.i(TAG, "OneSignal device registered with subscription ID: $candidate")
+                MainActivity.dispatchOneSignalSubscriptionId(candidate)
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
         }
     }
 
@@ -67,7 +76,8 @@ object OneSignalManager {
         if (cleanUid.isEmpty()) return
         try {
             OneSignal.login(cleanUid)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            e.printStackTrace()
             Log.w(TAG, "OneSignal.login deferred: ${e.message}")
         }
     }
@@ -75,7 +85,8 @@ object OneSignalManager {
     fun logout() {
         try {
             OneSignal.logout()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            e.printStackTrace()
             Log.w(TAG, "OneSignal.logout skipped: ${e.message}")
         }
     }
@@ -83,7 +94,8 @@ object OneSignalManager {
     suspend fun requestNotificationPermission(fallbackToSettings: Boolean): Boolean {
         return try {
             OneSignal.Notifications.requestPermission(fallbackToSettings)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            e.printStackTrace()
             Log.w(TAG, "OneSignal permission request skipped: ${e.message}")
             false
         }
@@ -92,7 +104,8 @@ object OneSignalManager {
     fun addTag(key: String, value: String) {
         try {
             OneSignal.User.addTag(key, value)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            e.printStackTrace()
             Log.w(TAG, "OneSignal addTag skipped: ${e.message}")
         }
     }
@@ -100,7 +113,8 @@ object OneSignalManager {
     fun removeTag(key: String) {
         try {
             OneSignal.User.removeTag(key)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            e.printStackTrace()
             Log.w(TAG, "OneSignal removeTag skipped: ${e.message}")
         }
     }
@@ -108,7 +122,8 @@ object OneSignalManager {
     fun getPushSubscriptionId(): String {
         val current = try {
             OneSignal.User.pushSubscription.id.orEmpty().trim()
-        } catch (_: Exception) {
+        } catch (e: Throwable) {
+            e.printStackTrace()
             ""
         }
         return when {

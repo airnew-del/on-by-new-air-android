@@ -10,8 +10,8 @@ android {
         applicationId = "com.aistudio.onnewair.krmxvp"
         minSdk = 21
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.0.1"
+        versionCode = 4
+        versionName = "2.0.2"
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
@@ -24,7 +24,8 @@ android {
         }
     }
 
-    val releaseKeystorePath = System.getenv("KEYSTORE_FILE") ?: "${rootDir}/keystore.jks"
+    val releaseKeystorePath = System.getenv("KEYSTORE_FILE")
+        ?: if (file("${rootDir}/keystore.jks").exists()) "${rootDir}/keystore.jks" else "${projectDir}/keystore.jks"
     val releaseKeystoreFile = file(releaseKeystorePath)
     val releaseStorePassword = System.getenv("KEYSTORE_PASSWORD")
     val releaseKeyAlias = System.getenv("KEY_ALIAS")
@@ -59,8 +60,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -75,8 +76,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {

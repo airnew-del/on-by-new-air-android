@@ -299,34 +299,38 @@ object OnNotificationHelper {
 
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        // Clean up legacy channel so users don't see duplicate channels in Android settings
         try {
-            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
-        } catch (_: Exception) {
-            // Ignore
-        }
-        val soundUri = getNotificationSoundUri(context)
-        val audioAttributes = AudioAttributes.Builder()
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-            .build()
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            // Clean up legacy channel so users don't see duplicate channels in Android settings
+            try {
+                manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+            } catch (_: Throwable) {
+                // Ignore
+            }
+            val soundUri = getNotificationSoundUri(context)
+            val audioAttributes = AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .build()
 
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = CHANNEL_DESC
-            enableVibration(true)
-            vibrationPattern = VIBRATION_PATTERN
-            enableLights(true)
-            lightColor = 0xFFFF5A6E.toInt()
-            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
-            setShowBadge(true)
-            setSound(soundUri, audioAttributes)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = CHANNEL_DESC
+                enableVibration(true)
+                vibrationPattern = VIBRATION_PATTERN
+                enableLights(true)
+                lightColor = 0xFFFF5A6E.toInt()
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                setShowBadge(true)
+                setSound(soundUri, audioAttributes)
+            }
+            manager.createNotificationChannel(channel)
+        } catch (e: Throwable) {
+            e.printStackTrace()
         }
-        manager.createNotificationChannel(channel)
     }
 
     fun showWhatsAppStyleNotification(

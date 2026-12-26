@@ -60,7 +60,7 @@ import java.lang.ref.WeakReference
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var webView: WebView
+    private var webView: WebView? = null
     private lateinit var offlineView: LinearLayout
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -143,166 +143,205 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
-        val splashScreen = installSplashScreen()
+        val splashScreen = try {
+            installSplashScreen()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
+        }
         val darkBarColor = Color.parseColor("#0B0B10")
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(darkBarColor),
-            navigationBarStyle = SystemBarStyle.dark(darkBarColor),
-        )
+        try {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(darkBarColor),
+                navigationBarStyle = SystemBarStyle.dark(darkBarColor),
+            )
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
         super.onCreate(savedInstanceState)
 
         // Release branded splash smoothly once page renders (or after short timeout on slow networks)
-        splashScreen.setKeepOnScreenCondition { keepSplashOnScreen }
+        try {
+            splashScreen?.setKeepOnScreenCondition { keepSplashOnScreen }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            keepSplashOnScreen = false
+        }
         mainHandler.postDelayed({ keepSplashOnScreen = false }, 1400L)
 
         activeInstance = WeakReference(this)
 
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
-        @Suppress("DEPRECATION")
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            window.statusBarColor = darkBarColor
-            window.navigationBarColor = darkBarColor
+        try {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                window.statusBarColor = darkBarColor
+                window.navigationBarColor = darkBarColor
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
         }
 
-        OnNotificationHelper.ensureNotificationChannel(this)
+        try {
+            OnNotificationHelper.ensureNotificationChannel(this)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+
+        try {
+            OneSignalManager.initialize(applicationContext)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+
         usingLocalAssets = hasBundledWebApp()
-
-        val assetLoader = WebViewAssetLoader.Builder()
-            .setDomain(localAssetHost)
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-            .build()
-
-        webView = WebView(this).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-            setBackgroundColor(darkBarColor)
-            isVerticalScrollBarEnabled = false
-            isHorizontalScrollBarEnabled = false
-
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                @Suppress("DEPRECATION")
-                databaseEnabled = true
-                mediaPlaybackRequiresUserGesture = false
-                allowFileAccess = false
-                allowContentAccess = true
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                cacheMode = WebSettings.LOAD_DEFAULT
-                useWideViewPort = true
-                loadWithOverviewMode = true
-                setSupportZoom(false)
-            }
-
-            addJavascriptInterface(AndroidBridge(applicationContext), "AndroidBridge")
-
-            setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-                startNativeDownload(url, userAgent, contentDisposition, mimetype)
-            }
-
-            webViewClient = object : WebViewClient() {
-                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                    super.onPageStarted(view, url, favicon)
-                    mainFrameFailed = false
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    keepSplashOnScreen = false
-                    if (!mainFrameFailed) {
-                        offlineView.visibility = View.GONE
-                        webView.visibility = View.VISIBLE
-                    }
-                    webPageLoaded = true
-                    flushPendingNotificationOpen()
-                }
-
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?,
-                ) {
-                    super.onReceivedError(view, request, error)
-                    if (request?.isForMainFrame == true) {
-                        mainFrameFailed = true
-                        keepSplashOnScreen = false
-                        offlineView.visibility = View.VISIBLE
-                    }
-                }
-
-                override fun shouldInterceptRequest(
-                    view: WebView,
-                    request: WebResourceRequest,
-                ): WebResourceResponse? {
-                    val response = assetLoader.shouldInterceptRequest(request.url)
-                    if (response != null) return response
-
-                    if (usingLocalAssets &&
-                        request.url.host == localAssetHost &&
-                        request.isForMainFrame &&
-                        !request.url.path.orEmpty().contains('.')
-                    ) {
-                        return assetLoader.shouldInterceptRequest(Uri.parse(localEntryUrl))
-                    }
-                    return null
-                }
-
-                override fun shouldOverrideUrlLoading(
-                    view: WebView,
-                    request: WebResourceRequest,
-                ): Boolean {
-                    val url = request.url
-                    val scheme = url.scheme.orEmpty().lowercase()
-                    if (scheme != "http" && scheme != "https") {
-                        return openExternalUri(url)
-                    }
-                    val host = url.host.orEmpty().lowercase()
-                    val keepInsideApp = host == localAssetHost ||
-                        host == "on-newair.web.app" ||
-                        host.endsWith(".on-newair.web.app") ||
-                        host.endsWith("firebaseapp.com") ||
-                        host.endsWith("googleapis.com") ||
-                        host.endsWith("accounts.google.com") ||
-                        host.endsWith("supabase.co")
-                    return if (keepInsideApp) false else openExternalUri(url)
-                }
-            }
-
-            webChromeClient = object : WebChromeClient() {
-                override fun onPermissionRequest(request: PermissionRequest) {
-                    runOnUiThread {
-                        handleWebPermissionRequest(request)
-                    }
-                }
-
-                override fun onShowFileChooser(
-                    webView: WebView?,
-                    filePathCallback: ValueCallback<Array<Uri>>?,
-                    fileChooserParams: FileChooserParams?,
-                ): Boolean {
-                    this@MainActivity.filePathCallback?.onReceiveValue(null)
-                    this@MainActivity.filePathCallback = filePathCallback
-
-                    val intent = buildFilePickerIntent(fileChooserParams)
-                    return try {
-                        fileChooserLauncher.launch(intent)
-                        true
-                    } catch (_: Exception) {
-                        this@MainActivity.filePathCallback?.onReceiveValue(null)
-                        this@MainActivity.filePathCallback = null
-                        false
-                    }
-                }
-            }
-        }
 
         // Native offline fallback screen (hidden during normal browsing -> zero overlay on WebView)
         offlineView = buildOfflineFallbackView(darkBarColor)
+
+        val createdWebView: WebView? = try {
+            val assetLoader = WebViewAssetLoader.Builder()
+                .setDomain(localAssetHost)
+                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+                .build()
+
+            WebView(this).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                setBackgroundColor(darkBarColor)
+                isVerticalScrollBarEnabled = false
+                isHorizontalScrollBarEnabled = false
+
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    @Suppress("DEPRECATION")
+                    databaseEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    allowFileAccess = false
+                    allowContentAccess = true
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    cacheMode = WebSettings.LOAD_DEFAULT
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    setSupportZoom(false)
+                }
+
+                addJavascriptInterface(AndroidBridge(applicationContext), "AndroidBridge")
+
+                setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+                    startNativeDownload(url, userAgent, contentDisposition, mimetype)
+                }
+
+                webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        super.onPageStarted(view, url, favicon)
+                        mainFrameFailed = false
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        keepSplashOnScreen = false
+                        if (!mainFrameFailed) {
+                            offlineView.visibility = View.GONE
+                            view?.visibility = View.VISIBLE
+                        }
+                        webPageLoaded = true
+                        flushPendingNotificationOpen()
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?,
+                    ) {
+                        super.onReceivedError(view, request, error)
+                        if (request?.isForMainFrame == true) {
+                            mainFrameFailed = true
+                            keepSplashOnScreen = false
+                            offlineView.visibility = View.VISIBLE
+                        }
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? {
+                        val response = assetLoader.shouldInterceptRequest(request.url)
+                        if (response != null) return response
+
+                        if (usingLocalAssets &&
+                            request.url.host == localAssetHost &&
+                            request.isForMainFrame &&
+                            !request.url.path.orEmpty().contains('.')
+                        ) {
+                            return assetLoader.shouldInterceptRequest(Uri.parse(localEntryUrl))
+                        }
+                        return null
+                    }
+
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): Boolean {
+                        val url = request.url
+                        val scheme = url.scheme.orEmpty().lowercase()
+                        if (scheme != "http" && scheme != "https") {
+                            return openExternalUri(url)
+                        }
+                        val host = url.host.orEmpty().lowercase()
+                        val keepInsideApp = host == localAssetHost ||
+                            host == "on-newair.web.app" ||
+                            host.endsWith(".on-newair.web.app") ||
+                            host.endsWith("firebaseapp.com") ||
+                            host.endsWith("googleapis.com") ||
+                            host.endsWith("accounts.google.com") ||
+                            host.endsWith("supabase.co")
+                        return if (keepInsideApp) false else openExternalUri(url)
+                    }
+                }
+
+                webChromeClient = object : WebChromeClient() {
+                    override fun onPermissionRequest(request: PermissionRequest) {
+                        runOnUiThread {
+                            handleWebPermissionRequest(request)
+                        }
+                    }
+
+                    override fun onShowFileChooser(
+                        webView: WebView?,
+                        filePathCallback: ValueCallback<Array<Uri>>?,
+                        fileChooserParams: FileChooserParams?,
+                    ): Boolean {
+                        this@MainActivity.filePathCallback?.onReceiveValue(null)
+                        this@MainActivity.filePathCallback = filePathCallback
+
+                        val intent = buildFilePickerIntent(fileChooserParams)
+                        return try {
+                            fileChooserLauncher.launch(intent)
+                            true
+                        } catch (_: Exception) {
+                            this@MainActivity.filePathCallback?.onReceiveValue(null)
+                            this@MainActivity.filePathCallback = null
+                            false
+                        }
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            keepSplashOnScreen = false
+            null
+        }
+        webView = createdWebView
+        if (createdWebView == null) {
+            offlineView.visibility = View.VISIBLE
+        }
 
         val container = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -310,7 +349,7 @@ class MainActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
             setBackgroundColor(darkBarColor)
-            addView(webView)
+            createdWebView?.let { addView(it) }
             addView(offlineView)
         }
 
@@ -331,8 +370,9 @@ class MainActivity : ComponentActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (this@MainActivity::webView.isInitialized && webView.canGoBack()) {
-                        webView.goBack()
+                    val currentWebView = webView
+                    if (currentWebView != null && currentWebView.canGoBack()) {
+                        currentWebView.goBack()
                     } else {
                         moveTaskToBack(true)
                     }
@@ -340,13 +380,30 @@ class MainActivity : ComponentActivity() {
             },
         )
 
-        requestNotificationPermissionIfNeeded()
-        captureNotificationDeepLink(intent)
+        try {
+            requestNotificationPermissionIfNeeded()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+        try {
+            captureNotificationDeepLink(intent)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
 
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState)
-        } else {
-            webView.loadUrl(if (usingLocalAssets) localEntryUrl else hostedFallbackUrl)
+        try {
+            val currentWebView = webView
+            if (currentWebView != null) {
+                if (savedInstanceState != null) {
+                    currentWebView.restoreState(savedInstanceState)
+                } else {
+                    currentWebView.loadUrl(if (usingLocalAssets) localEntryUrl else hostedFallbackUrl)
+                }
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            keepSplashOnScreen = false
+            offlineView.visibility = View.VISIBLE
         }
     }
 
@@ -415,8 +472,9 @@ class MainActivity : ComponentActivity() {
                     setOnClickListener {
                         mainFrameFailed = false
                         visibility = View.GONE
-                        val currentUrl = webView.url?.takeIf { it.isNotBlank() }
-                        webView.loadUrl(
+                        val currentWebView = webView ?: return@setOnClickListener
+                        val currentUrl = currentWebView.url?.takeIf { it.isNotBlank() }
+                        currentWebView.loadUrl(
                             currentUrl ?: if (usingLocalAssets) localEntryUrl else hostedFallbackUrl,
                         )
                     }
@@ -508,11 +566,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun evaluateJsSafely(script: String) {
-        if (!this::webView.isInitialized) return
-        webView.post {
+        val currentWebView = webView ?: return
+        currentWebView.post {
             try {
-                webView.evaluateJavascript(script, null)
-            } catch (_: Exception) {
+                currentWebView.evaluateJavascript(script, null)
+            } catch (_: Throwable) {
                 // Ignore if WebView was detached
             }
         }
@@ -609,19 +667,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (this::webView.isInitialized) {
-            webView.saveState(outState)
-        }
+        webView?.saveState(outState)
     }
 
     override fun onResume() {
         super.onResume()
         activeInstance = WeakReference(this)
-        if (this::webView.isInitialized) webView.onResume()
+        webView?.onResume()
     }
 
     override fun onPause() {
-        if (this::webView.isInitialized) webView.onPause()
+        webView?.onPause()
         super.onPause()
     }
 
@@ -634,10 +690,11 @@ class MainActivity : ComponentActivity() {
         pendingWebPermissionRequest = null
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
-        if (this::webView.isInitialized) {
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            webView.destroy()
+        webView?.let { currentWebView ->
+            (currentWebView.parent as? ViewGroup)?.removeView(currentWebView)
+            currentWebView.destroy()
         }
+        webView = null
         super.onDestroy()
     }
 
@@ -676,7 +733,7 @@ class MainActivity : ComponentActivity() {
         fun enqueueDownload(url: String, fileName: String, mimeType: String) {
             mainHandler.post {
                 val act = activeInstance?.get() ?: return@post
-                val ua = if (act::webView.isInitialized) act.webView.settings.userAgentString.orEmpty() else ""
+                val ua = act.webView?.settings?.userAgentString.orEmpty()
                 act.startNativeDownload(
                     url = url,
                     userAgent = ua,
