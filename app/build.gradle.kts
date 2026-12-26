@@ -10,8 +10,8 @@ android {
         applicationId = "com.aistudio.onnewair.krmxvp"
         minSdk = 21
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.0.3"
+        versionCode = 6
+        versionName = "2.0.4"
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
@@ -96,7 +96,6 @@ dependencies {
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.webkit)
-    // implementation(libs.androidx.swiperefreshlayout) // Removed: no pull-to-refresh spinner
     implementation(libs.kotlinx.coroutines.android)
 
     // OneSignal & Firebase Messaging for high-priority WhatsApp-style push notifications

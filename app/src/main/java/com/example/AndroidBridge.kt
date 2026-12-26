@@ -40,6 +40,12 @@ class AndroidBridge(
     fun getOneSignalSubscriptionId(): String = OneSignalManager.getPushSubscriptionId()
 
     @JavascriptInterface
+    fun getAppVersionName(): String = BuildConfig.VERSION_NAME
+
+    @JavascriptInterface
+    fun getAppVersionCode(): Int = BuildConfig.VERSION_CODE
+
+    @JavascriptInterface
     fun setRelayConfig(relayUrl: String, projectId: String, idToken: String) {
         val safeRelay = relayUrl.trim().takeIf { it.startsWith("https://") } ?: ""
         OnNotificationHelper.saveBridgeSession(

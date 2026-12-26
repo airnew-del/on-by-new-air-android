@@ -4,7 +4,6 @@ coreKtx = "1.16.0"
 coreSplashscreen = "1.0.1"
 activityKtx = "1.10.1"
 webkit = "1.12.1"
-swiperefreshlayout = "1.1.0"
 coroutines = "1.10.2"
 firebaseBom = "33.7.0"
 onesignal = "5.9.2"
@@ -14,7 +13,6 @@ androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = 
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "coreSplashscreen" }
 androidx-activity-ktx = { group = "androidx.activity", name = "activity-ktx", version.ref = "activityKtx" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
-androidx-swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "swiperefreshlayout", version.ref = "swiperefreshlayout" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 onesignal = { group = "com.onesignal", name = "OneSignal", version.ref = "onesignal" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
