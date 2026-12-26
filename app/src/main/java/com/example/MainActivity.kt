@@ -46,7 +46,6 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewAssetLoader
 import com.example.notifications.OnNotificationHelper
 import com.example.notifications.OneSignalManager
@@ -62,7 +61,6 @@ import java.lang.ref.WeakReference
 class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
-    private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var offlineView: LinearLayout
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -216,10 +214,9 @@ class MainActivity : ComponentActivity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     keepSplashOnScreen = false
-                    swipeRefresh.isRefreshing = false
                     if (!mainFrameFailed) {
                         offlineView.visibility = View.GONE
-                        swipeRefresh.visibility = View.VISIBLE
+                        webView.visibility = View.VISIBLE
                     }
                     webPageLoaded = true
                     flushPendingNotificationOpen()
@@ -234,7 +231,6 @@ class MainActivity : ComponentActivity() {
                     if (request?.isForMainFrame == true) {
                         mainFrameFailed = true
                         keepSplashOnScreen = false
-                        swipeRefresh.isRefreshing = false
                         offlineView.visibility = View.VISIBLE
                     }
                 }
@@ -305,22 +301,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Pull-to-refresh only activates when WebView is strictly at scroll top
-        swipeRefresh = SwipeRefreshLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            )
-            setColorSchemeColors(0xFFFF5A6E.toInt(), 0xFF0A84FF.toInt())
-            setProgressBackgroundColorSchemeColor(Color.parseColor("#14141D"))
-            setOnChildScrollUpCallback { _, _ -> webView.canScrollVertically(-1) }
-            setOnRefreshListener {
-                mainFrameFailed = false
-                webView.reload()
-            }
-            addView(webView)
-        }
-
         // Native offline fallback screen (hidden during normal browsing -> zero overlay on WebView)
         offlineView = buildOfflineFallbackView(darkBarColor)
 
@@ -330,7 +310,7 @@ class MainActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
             setBackgroundColor(darkBarColor)
-            addView(swipeRefresh)
+            addView(webView)
             addView(offlineView)
         }
 

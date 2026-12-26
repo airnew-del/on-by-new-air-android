@@ -95,7 +95,7 @@ dependencies {
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.webkit)
-    implementation(libs.androidx.swiperefreshlayout)
+    // implementation(libs.androidx.swiperefreshlayout) // Removed: no pull-to-refresh spinner
     implementation(libs.kotlinx.coroutines.android)
 
     // OneSignal & Firebase Messaging for high-priority WhatsApp-style push notifications
