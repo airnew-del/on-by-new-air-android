@@ -21,6 +21,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -61,7 +62,10 @@ import java.lang.ref.WeakReference
 class MainActivity : ComponentActivity() {
 
     private var webView: WebView? = null
+    private lateinit var rootContainer: FrameLayout
     private lateinit var offlineView: LinearLayout
+    private lateinit var assetLoader: WebViewAssetLoader
+    private var lastKnownUrl: String? = null
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
@@ -115,10 +119,14 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (grantedResources.isNotEmpty()) {
-            request.grant(grantedResources.toTypedArray())
-        } else {
-            request.deny()
+        try {
+            if (grantedResources.isNotEmpty()) {
+                request.grant(grantedResources.toTypedArray())
+            } else {
+                request.deny()
+            }
+        } catch (_: Throwable) {
+            // Request already answered or WebView detached
         }
     }
 
@@ -208,12 +216,83 @@ class MainActivity : ComponentActivity() {
         // Native offline fallback screen (hidden during normal browsing -> zero overlay on WebView)
         offlineView = buildOfflineFallbackView(darkBarColor)
 
-        val createdWebView: WebView? = try {
-            val assetLoader = WebViewAssetLoader.Builder()
-                .setDomain(localAssetHost)
-                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-                .build()
+        assetLoader = WebViewAssetLoader.Builder()
+            .setDomain(localAssetHost)
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
 
+        rootContainer = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(darkBarColor)
+        }
+
+        val createdWebView = createConfiguredWebView(darkBarColor)
+        webView = createdWebView
+        if (createdWebView != null) {
+            rootContainer.addView(createdWebView)
+        } else {
+            offlineView.visibility = View.VISIBLE
+        }
+        rootContainer.addView(offlineView)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime(),
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
+        setContentView(rootContainer)
+        ViewCompat.requestApplyInsets(rootContainer)
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    val currentWebView = webView
+                    if (currentWebView != null && currentWebView.canGoBack()) {
+                        currentWebView.goBack()
+                    } else {
+                        moveTaskToBack(true)
+                    }
+                }
+            },
+        )
+
+        try {
+            requestStartupPermissionsIfNeeded()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+        try {
+            captureNotificationDeepLink(intent)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+
+        try {
+            val savedUrl = savedInstanceState?.getString("last_url")?.takeIf {
+                it.startsWith("https://")
+            }
+            val initialUrl = savedUrl ?: if (usingLocalAssets) localEntryUrl else hostedFallbackUrl
+            lastKnownUrl = initialUrl
+            webView?.loadUrl(initialUrl)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            keepSplashOnScreen = false
+            offlineView.visibility = View.VISIBLE
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(darkBarColor: Int): WebView? {
+        return try {
             WebView(this).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -249,11 +328,17 @@ class MainActivity : ComponentActivity() {
                     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                         super.onPageStarted(view, url, favicon)
                         mainFrameFailed = false
+                        if (!url.isNullOrBlank() && url.startsWith("https://")) {
+                            lastKnownUrl = url
+                        }
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         keepSplashOnScreen = false
+                        if (!url.isNullOrBlank() && url.startsWith("https://")) {
+                            lastKnownUrl = url
+                        }
                         if (!mainFrameFailed) {
                             offlineView.visibility = View.GONE
                             view?.visibility = View.VISIBLE
@@ -299,7 +384,8 @@ class MainActivity : ComponentActivity() {
                         val url = request.url
                         val scheme = url.scheme.orEmpty().lowercase()
                         if (scheme != "http" && scheme != "https") {
-                            return openExternalUri(url)
+                            openExternalUri(url)
+                            return true
                         }
                         val host = url.host.orEmpty().lowercase()
                         val keepInsideApp = host == localAssetHost ||
@@ -310,6 +396,37 @@ class MainActivity : ComponentActivity() {
                             host.endsWith("accounts.google.com") ||
                             host.endsWith("supabase.co")
                         return if (keepInsideApp) false else openExternalUri(url)
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?,
+                    ): Boolean {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+                        mainHandler.post {
+                            try {
+                                val deadView = webView
+                                if (deadView === view || view != null) {
+                                    (view?.parent as? ViewGroup)?.removeView(view)
+                                    view?.destroy()
+                                }
+                                webPageLoaded = false
+                                val fresh = createConfiguredWebView(darkBarColor)
+                                webView = fresh
+                                if (fresh != null) {
+                                    rootContainer.addView(fresh, 0)
+                                    fresh.loadUrl(
+                                        lastKnownUrl ?: if (usingLocalAssets) localEntryUrl else hostedFallbackUrl,
+                                    )
+                                } else {
+                                    offlineView.visibility = View.VISIBLE
+                                }
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                                offlineView.visibility = View.VISIBLE
+                            }
+                        }
+                        return true
                     }
                 }
 
@@ -337,14 +454,17 @@ class MainActivity : ComponentActivity() {
                         filePathCallback: ValueCallback<Array<Uri>>?,
                         fileChooserParams: FileChooserParams?,
                     ): Boolean {
-                        this@MainActivity.filePathCallback?.onReceiveValue(null)
+                        try {
+                            this@MainActivity.filePathCallback?.onReceiveValue(null)
+                        } catch (_: Throwable) {
+                        }
                         this@MainActivity.filePathCallback = filePathCallback
 
                         val intent = buildFilePickerIntent(fileChooserParams)
                         return try {
                             fileChooserLauncher.launch(intent)
                             true
-                        } catch (_: Exception) {
+                        } catch (_: Throwable) {
                             this@MainActivity.filePathCallback?.onReceiveValue(null)
                             this@MainActivity.filePathCallback = null
                             false
@@ -356,73 +476,6 @@ class MainActivity : ComponentActivity() {
             e.printStackTrace()
             keepSplashOnScreen = false
             null
-        }
-        webView = createdWebView
-        if (createdWebView == null) {
-            offlineView.visibility = View.VISIBLE
-        }
-
-        val container = FrameLayout(this).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-            setBackgroundColor(darkBarColor)
-            createdWebView?.let { addView(it) }
-            addView(offlineView)
-        }
-
-        ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime(),
-            )
-            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
-
-        setContentView(container)
-        ViewCompat.requestApplyInsets(container)
-
-        onBackPressedDispatcher.addCallback(
-            this,
-            object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() {
-                    val currentWebView = webView
-                    if (currentWebView != null && currentWebView.canGoBack()) {
-                        currentWebView.goBack()
-                    } else {
-                        moveTaskToBack(true)
-                    }
-                }
-            },
-        )
-
-        try {
-            requestStartupPermissionsIfNeeded()
-        } catch (e: Throwable) {
-            e.printStackTrace()
-        }
-        try {
-            captureNotificationDeepLink(intent)
-        } catch (e: Throwable) {
-            e.printStackTrace()
-        }
-
-        try {
-            val currentWebView = webView
-            if (currentWebView != null) {
-                if (savedInstanceState != null) {
-                    currentWebView.restoreState(savedInstanceState)
-                } else {
-                    currentWebView.loadUrl(if (usingLocalAssets) localEntryUrl else hostedFallbackUrl)
-                }
-            }
-        } catch (e: Throwable) {
-            e.printStackTrace()
-            keepSplashOnScreen = false
-            offlineView.visibility = View.VISIBLE
         }
     }
 
@@ -617,11 +670,21 @@ class MainActivity : ComponentActivity() {
         }
 
         if (needed.isEmpty()) {
-            request.grant(request.resources)
+            try {
+                request.grant(request.resources)
+            } catch (_: Throwable) {
+            }
         } else {
-            pendingWebPermissionRequest?.deny()
+            try {
+                pendingWebPermissionRequest?.deny()
+            } catch (_: Throwable) {
+            }
             pendingWebPermissionRequest = request
-            mediaPermissionLauncher.launch(needed.toTypedArray())
+            try {
+                mediaPermissionLauncher.launch(needed.toTypedArray())
+            } catch (_: Throwable) {
+                pendingWebPermissionRequest = null
+            }
         }
     }
 
@@ -674,13 +737,6 @@ class MainActivity : ComponentActivity() {
         if (toRequest.isNotEmpty()) {
             startupPermissionsLauncher.launch(toRequest.toTypedArray())
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            isPermissionGranted(Manifest.permission.POST_NOTIFICATIONS)
-        ) {
-            scope.launch {
-                OneSignalManager.requestNotificationPermission(false)
-            }
-        }
     }
 
     private fun isPermissionGranted(permission: String): Boolean =
@@ -697,17 +753,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        webView?.saveState(outState)
+        // Store only the lightweight URL string (never full WebView.saveState which can trigger TransactionTooLargeException)
+        val urlToKeep = webView?.url?.takeIf { it.startsWith("https://") } ?: lastKnownUrl
+        if (!urlToKeep.isNullOrBlank()) {
+            outState.putString("last_url", urlToKeep)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         activeInstance = WeakReference(this)
-        webView?.onResume()
+        try {
+            webView?.onResume()
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onPause() {
-        webView?.onPause()
+        try {
+            webView?.onPause()
+        } catch (_: Throwable) {
+        }
         super.onPause()
     }
 
@@ -716,13 +782,24 @@ class MainActivity : ComponentActivity() {
         if (activeInstance?.get() === this) {
             activeInstance = null
         }
-        pendingWebPermissionRequest?.deny()
+        try {
+            pendingWebPermissionRequest?.deny()
+        } catch (_: Throwable) {
+        }
         pendingWebPermissionRequest = null
-        filePathCallback?.onReceiveValue(null)
+        try {
+            filePathCallback?.onReceiveValue(null)
+        } catch (_: Throwable) {
+        }
         filePathCallback = null
         webView?.let { currentWebView ->
-            (currentWebView.parent as? ViewGroup)?.removeView(currentWebView)
-            currentWebView.destroy()
+            try {
+                currentWebView.stopLoading()
+                currentWebView.webChromeClient = null
+                (currentWebView.parent as? ViewGroup)?.removeView(currentWebView)
+                currentWebView.destroy()
+            } catch (_: Throwable) {
+            }
         }
         webView = null
         super.onDestroy()

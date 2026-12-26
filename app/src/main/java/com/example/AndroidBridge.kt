@@ -46,6 +46,9 @@ class AndroidBridge(
     fun getAppVersionCode(): Int = BuildConfig.VERSION_CODE
 
     @JavascriptInterface
+    fun getLastCrashLog(): String = OnNotificationHelper.getBridgeString(context, "last_crash_log")
+
+    @JavascriptInterface
     fun setRelayConfig(relayUrl: String, projectId: String, idToken: String) {
         val safeRelay = relayUrl.trim().takeIf { it.startsWith("https://") } ?: ""
         OnNotificationHelper.saveBridgeSession(
