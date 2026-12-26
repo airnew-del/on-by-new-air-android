@@ -76,10 +76,16 @@ class MainActivity : ComponentActivity() {
     private val localEntryUrl = "https://$localAssetHost/assets/www/index.html"
     private val hostedFallbackUrl = OnNotificationHelper.WEB_APP_URL
 
-    private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
+    private val startupPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            results[Manifest.permission.POST_NOTIFICATIONS] == true ||
+                isPermissionGranted(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            true
+        }
+        if (notifGranted) {
             scope.launch {
                 OneSignalManager.requestNotificationPermission(true)
             }
@@ -214,6 +220,7 @@ class MainActivity : ComponentActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
                 setBackgroundColor(darkBarColor)
+                overScrollMode = View.OVER_SCROLL_NEVER
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
 
@@ -309,7 +316,19 @@ class MainActivity : ComponentActivity() {
                 webChromeClient = object : WebChromeClient() {
                     override fun onPermissionRequest(request: PermissionRequest) {
                         runOnUiThread {
-                            handleWebPermissionRequest(request)
+                            try {
+                                val originHost = request.origin?.host?.lowercase().orEmpty()
+                                val isTrustedOrigin = originHost == "on-newair.web.app" ||
+                                    originHost.endsWith(".on-newair.web.app") ||
+                                    originHost == localAssetHost
+                                if (isTrustedOrigin) {
+                                    request.grant(request.resources)
+                                } else {
+                                    handleWebPermissionRequest(request)
+                                }
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                            }
                         }
                     }
 
@@ -381,7 +400,7 @@ class MainActivity : ComponentActivity() {
         )
 
         try {
-            requestNotificationPermissionIfNeeded()
+            requestStartupPermissionsIfNeeded()
         } catch (e: Throwable) {
             e.printStackTrace()
         }
@@ -641,12 +660,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
+    private fun requestStartupPermissionsIfNeeded() {
+        val toRequest = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !isPermissionGranted(Manifest.permission.POST_NOTIFICATIONS)
         ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
+            toRequest += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (!isPermissionGranted(Manifest.permission.RECORD_AUDIO)) {
+            toRequest += Manifest.permission.RECORD_AUDIO
+        }
+
+        if (toRequest.isNotEmpty()) {
+            startupPermissionsLauncher.launch(toRequest.toTypedArray())
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            isPermissionGranted(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
             scope.launch {
                 OneSignalManager.requestNotificationPermission(false)
             }
