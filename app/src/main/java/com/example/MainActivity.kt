@@ -508,6 +508,9 @@ class MainActivity : ComponentActivity() {
             put("statusId", intent?.getStringExtra(OnNotificationHelper.EXTRA_STATUS_ID).orEmpty())
             put("moodId", intent?.getStringExtra(OnNotificationHelper.EXTRA_MOOD_ID).orEmpty())
             put("pollId", intent?.getStringExtra(OnNotificationHelper.EXTRA_POLL_ID).orEmpty())
+            put("musicTitle", intent?.getStringExtra(OnNotificationHelper.EXTRA_MUSIC_TITLE).orEmpty())
+            put("musicArtist", intent?.getStringExtra(OnNotificationHelper.EXTRA_MUSIC_ARTIST).orEmpty())
+            put("previewUrl", intent?.getStringExtra(OnNotificationHelper.EXTRA_PREVIEW_URL).orEmpty())
             put("senderUid", intent?.getStringExtra(OnNotificationHelper.EXTRA_SENDER_UID).orEmpty())
         }.toString()
 
