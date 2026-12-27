@@ -11,6 +11,8 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -365,10 +367,14 @@ class MainActivity : AppCompatActivity() {
                     @Suppress("DEPRECATION")
                     databaseEnabled = true
                     mediaPlaybackRequiresUserGesture = false
-                    allowFileAccess = false
+                    allowFileAccess = true
                     allowContentAccess = true
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    cacheMode = WebSettings.LOAD_DEFAULT
+                    cacheMode = if (isNetworkAvailable(applicationContext)) {
+                        WebSettings.LOAD_DEFAULT
+                    } else {
+                        WebSettings.LOAD_CACHE_ELSE_NETWORK
+                    }
                     useWideViewPort = true
                     loadWithOverviewMode = true
                     setSupportZoom(false)
@@ -411,6 +417,20 @@ class MainActivity : AppCompatActivity() {
                     ) {
                         super.onReceivedError(view, request, error)
                         if (request?.isForMainFrame == true) {
+                            val url = request.url?.toString()
+                            val hasNet = isNetworkAvailable(applicationContext)
+                            if (view != null && (!hasNet || !url.isNullOrBlank())) {
+                                try {
+                                    view.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                                    if (!url.isNullOrBlank()) {
+                                        view.loadUrl(url)
+                                    } else {
+                                        view.reload()
+                                    }
+                                    return
+                                } catch (_: Throwable) {
+                                }
+                            }
                             mainFrameFailed = true
                             keepSplashOnScreen = false
                             offlineView.visibility = View.VISIBLE
@@ -946,6 +966,18 @@ class MainActivity : AppCompatActivity() {
 
         if (toRequest.isNotEmpty()) {
             startupPermissionsLauncher.launch(toRequest.toTypedArray())
+        }
+    }
+
+    private fun isNetworkAvailable(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Throwable) {
+            true
         }
     }
 

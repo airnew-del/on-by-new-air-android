@@ -1,9 +1,13 @@
 # ON by New Air (Android WebView Container)
 
-Conteneur Android natif plein écran (`Kotlin` + `WebView`, `versionCode 9` / `2.0.7`) pour l'application **ON by New Air** (`https://on-newair.web.app/`), avec notifications push enrichies, partage Android entrant, galerie multimédia native et publication automatique sur GitHub Releases.
+Conteneur Android natif plein écran (`Kotlin` + `WebView`, `versionCode 11` / `2.0.9`) pour l'application **ON by New Air** (`https://on-newair.web.app/`), avec verrouillage complet du cache WebView hors-ligne, notifications push enrichies, partage Android entrant, galerie multimédia native et publication automatique sur GitHub Releases.
 
 ## Fonctionnalités natives Android
 
+- **Cache WebView Hors-Ligne Total & Zéro Erreur Réseau** :
+  - Paramètres activés : `domStorageEnabled = true`, `databaseEnabled = true`, `allowFileAccess = true`.
+  - Vérification intelligente avec `ConnectivityManager` : utilise `WebSettings.LOAD_DEFAULT` en ligne et force `WebSettings.LOAD_CACHE_ELSE_NETWORK` hors-ligne.
+  - Dans `WebViewClient.onReceivedError`, si la trame principale échoue sans Internet, l'application **interdit formellement l'affichage de la page d'erreur grise d'Android**, force immédiatement `LOAD_CACHE_ELSE_NETWORK` et recharge instantanément depuis le cache local.
 - **Stabilité Release maximale** :
   - `isMinifyEnabled = false` et `isShrinkResources = false` dans `app/build.gradle.kts` pour préserver les SDK OneSignal, Firebase et `@JavascriptInterface`.
   - Signatures APK **V1 + V2 + V3**, `minSdk = 21`, `targetSdk = 35`, `splits { abi { isEnable = false } }`.
