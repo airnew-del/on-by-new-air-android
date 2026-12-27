@@ -6,6 +6,7 @@ import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LabeledIntent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -16,6 +17,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -43,11 +45,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
+import com.example.media.MediaGalleryHelper
 import com.example.notifications.OnNotificationHelper
 import com.example.notifications.OneSignalManager
 import com.google.firebase.FirebaseApp
@@ -56,6 +60,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.lang.ref.WeakReference
@@ -75,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private var keepSplashOnScreen: Boolean = true
     private var mainFrameFailed: Boolean = false
     private var pendingOpenNotificationJson: String? = null
+    private var pendingShareJson: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val localAssetHost = "appassets.androidplatform.net"
@@ -154,6 +161,41 @@ class MainActivity : AppCompatActivity() {
         }
 
         callback.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+    }
+
+    private val mediaGalleryPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        val granted = MediaGalleryHelper.hasMediaPermission(this)
+        evaluateJsSafely(
+            "window.dispatchEvent(new CustomEvent('on-media-permission-result',{detail:{granted:$granted}}));",
+        )
+    }
+
+    private val systemFilePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) return@registerForActivityResult
+        val data = result.data ?: return@registerForActivityResult
+        val uris = extractUrisFromIntentData(data)
+        if (uris.isEmpty()) return@registerForActivityResult
+
+        scope.launch {
+            val filesArray = withContext(Dispatchers.IO) {
+                JSONArray().apply {
+                    uris.forEach { uri ->
+                        put(MediaGalleryHelper.buildSharedFileJson(applicationContext, uri, "*/*"))
+                    }
+                }
+            }
+            val payload = JSONObject().apply {
+                put("files", filesArray)
+            }.toString()
+            val quoted = JSONObject.quote(payload)
+            evaluateJsSafely(
+                "window.dispatchEvent(new CustomEvent('on-native-files',{detail:JSON.parse($quoted)}));",
+            )
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -284,6 +326,11 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             e.printStackTrace()
         }
+        try {
+            handleIncomingShareIntent(intent)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
 
         try {
             val savedUrl = savedInstanceState?.getString("last_url")?.takeIf {
@@ -354,6 +401,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         webPageLoaded = true
                         flushPendingNotificationOpen()
+                        flushPendingShare()
                     }
 
                     override fun onReceivedError(
@@ -469,12 +517,15 @@ class MainActivity : AppCompatActivity() {
                         }
                         this@MainActivity.filePathCallback = filePathCallback
 
-                        val intent = buildFilePickerIntent(fileChooserParams)
+                        val intent = buildQuickGalleryOrAllFilesChooser(fileChooserParams)
                         return try {
                             fileChooserLauncher.launch(intent)
                             true
                         } catch (_: Throwable) {
-                            this@MainActivity.filePathCallback?.onReceiveValue(null)
+                            try {
+                                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                            } catch (_: Throwable) {
+                            }
                             this@MainActivity.filePathCallback = null
                             false
                         }
@@ -607,7 +658,16 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        captureNotificationDeepLink(intent)
+        try {
+            captureNotificationDeepLink(intent)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+        try {
+            handleIncomingShareIntent(intent)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
     }
 
     private fun captureNotificationDeepLink(intent: Intent?) {
@@ -644,6 +704,81 @@ class MainActivity : AppCompatActivity() {
         pendingOpenNotificationJson = null
         val quoted = JSONObject.quote(json)
         evaluateJsSafely("window.__onOpenNotification && window.__onOpenNotification(JSON.parse($quoted));")
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        if (intent.getBooleanExtra(EXTRA_SHARE_CONSUMED, false)) return
+        intent.putExtra(EXTRA_SHARE_CONSUMED, true)
+
+        val mimeType = intent.type.orEmpty().ifBlank { "*/*" }
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+
+        val uris = LinkedHashSet<Uri>()
+        if (action == Intent.ACTION_SEND) {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
+                uris += it
+            }
+        } else {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { list ->
+                uris.addAll(list)
+            }
+        }
+        val clipData = intent.clipData
+        if (clipData != null) {
+            for (i in 0 until clipData.itemCount) {
+                clipData.getItemAt(i).uri?.let { uris += it }
+            }
+        }
+
+        if (subject.isBlank() && text.isBlank() && uris.isEmpty()) return
+
+        scope.launch {
+            val filesArray = withContext(Dispatchers.IO) {
+                JSONArray().apply {
+                    uris.forEach { uri ->
+                        put(MediaGalleryHelper.buildSharedFileJson(applicationContext, uri, mimeType))
+                    }
+                }
+            }
+            val payload = JSONObject().apply {
+                put("action", action)
+                put("mimeType", mimeType)
+                put("subject", subject)
+                put("text", text)
+                put("files", filesArray)
+                put("timestamp", System.currentTimeMillis())
+            }.toString()
+
+            pendingShareJson = payload
+            if (webPageLoaded) {
+                flushPendingShare()
+            }
+        }
+    }
+
+    private fun flushPendingShare() {
+        val json = pendingShareJson ?: return
+        pendingShareJson = null
+        val quoted = JSONObject.quote(json)
+        evaluateJsSafely(
+            "(function(d){window.__ON_PENDING_SHARE__=d;window.dispatchEvent(new CustomEvent('on-native-share',{detail:d}));})(JSON.parse($quoted));",
+        )
+    }
+
+    private fun extractUrisFromIntentData(data: Intent): List<Uri> {
+        val uris = LinkedHashSet<Uri>()
+        val clipData = data.clipData
+        if (clipData != null && clipData.itemCount > 0) {
+            for (i in 0 until clipData.itemCount) {
+                clipData.getItemAt(i).uri?.let { uris += it }
+            }
+        }
+        data.data?.let { uris += it }
+        return uris.toList()
     }
 
     private fun evaluateJsSafely(script: String) {
@@ -697,7 +832,68 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildFilePickerIntent(params: WebChromeClient.FileChooserParams?): Intent {
+    private fun buildQuickGalleryOrAllFilesChooser(params: WebChromeClient.FileChooserParams?): Intent {
+        val mimeTypes = extractRequestedMimeTypes(params)
+        val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+
+        val wantsOnlyNonVisualDocs = mimeTypes.isNotEmpty() && mimeTypes.none {
+            it == "*/*" || it.startsWith("image/") || it.startsWith("video/")
+        }
+
+        val allFilesIntent = buildFilePickerIntent(mimeTypes, allowMultiple)
+        if (wantsOnlyNonVisualDocs) {
+            return allFilesIntent
+        }
+
+        val wantsImages = mimeTypes.isEmpty() || mimeTypes.any { it == "*/*" || it.startsWith("image/") }
+        val wantsVideos = mimeTypes.isEmpty() || mimeTypes.any { it == "*/*" || it.startsWith("video/") }
+
+        val galleryIntent = Intent(Intent.ACTION_PICK).apply {
+            when {
+                wantsImages && !wantsVideos ->
+                    setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+                wantsVideos && !wantsImages ->
+                    setDataAndType(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video/*")
+                else -> {
+                    setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                }
+            }
+            if (allowMultiple) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
+
+        val hasGalleryHandler = packageManager.queryIntentActivities(galleryIntent, 0).isNotEmpty()
+        if (!hasGalleryHandler) {
+            return allFilesIntent
+        }
+
+        val labeledAllFiles: Intent = try {
+            val resolved = packageManager.resolveActivity(allFilesIntent, 0)
+            if (resolved != null) {
+                val explicit = Intent(allFilesIntent).apply {
+                    setClassName(resolved.activityInfo.packageName, resolved.activityInfo.name)
+                }
+                LabeledIntent(
+                    explicit,
+                    resolved.activityInfo.packageName,
+                    "Plus / Explorer tous les fichiers 📁",
+                    resolved.iconResource,
+                )
+            } else {
+                allFilesIntent
+            }
+        } catch (_: Throwable) {
+            allFilesIntent
+        }
+
+        return Intent.createChooser(galleryIntent, "Galerie ou Plus 📁").apply {
+            putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(labeledAllFiles))
+        }
+    }
+
+    private fun extractRequestedMimeTypes(params: WebChromeClient.FileChooserParams?): List<String> {
         val rawTypes = params?.acceptTypes
             ?.filter { it.isNotBlank() }
             ?.flatMap { it.split(",") }
@@ -705,7 +901,7 @@ class MainActivity : AppCompatActivity() {
             ?.filter { it.isNotEmpty() }
             .orEmpty()
 
-        val mimeTypes = rawTypes.mapNotNull { token ->
+        return rawTypes.mapNotNull { token ->
             when {
                 token.contains("/") -> token
                 token.equals(".pdf", ignoreCase = true) -> "application/pdf"
@@ -719,14 +915,19 @@ class MainActivity : AppCompatActivity() {
                 else -> null
             }
         }.distinct()
+    }
 
+    private fun buildFilePickerIntent(
+        mimeTypes: List<String>,
+        allowMultiple: Boolean,
+    ): Intent {
         return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = if (mimeTypes.size == 1) mimeTypes.first() else "*/*"
             if (mimeTypes.size > 1) {
                 putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
             }
-            if (params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+            if (allowMultiple) {
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
         }
@@ -815,9 +1016,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val EXTRA_SHARE_CONSUMED = "on_share_consumed"
         private val mainHandler = Handler(Looper.getMainLooper())
         @Volatile
         private var activeInstance: WeakReference<MainActivity>? = null
+
+        fun requestMediaGalleryPermission() {
+            mainHandler.post {
+                val act = activeInstance?.get() ?: return@post
+                try {
+                    act.mediaGalleryPermissionLauncher.launch(MediaGalleryHelper.requiredMediaPermissions())
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+            }
+        }
+
+        fun launchSystemFilePicker() {
+            mainHandler.post {
+                val act = activeInstance?.get() ?: return@post
+                try {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    act.systemFilePickerLauncher.launch(intent)
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+            }
+        }
 
         fun dispatchNotificationAction(jsonPayload: String) {
             mainHandler.post {

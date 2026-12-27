@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import android.content.Intent
 import android.webkit.JavascriptInterface
+import com.example.media.MediaGalleryHelper
 import com.example.notifications.OnNotificationHelper
 import com.example.notifications.OneSignalManager
 import com.google.firebase.FirebaseApp
@@ -127,6 +128,36 @@ class AndroidBridge(
         val cleanUrl = url.trim()
         if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) return
         MainActivity.enqueueDownload(cleanUrl, fileName.trim(), mimeType.trim())
+    }
+
+    @JavascriptInterface
+    fun getDeviceMedia(limit: Int, offset: Int): String {
+        return try {
+            if (!MediaGalleryHelper.hasMediaPermission(context)) {
+                MainActivity.requestMediaGalleryPermission()
+                "[]"
+            } else {
+                MediaGalleryHelper.queryDeviceMediaJson(context, limit, offset)
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            "[]"
+        }
+    }
+
+    @JavascriptInterface
+    fun getMediaFileBase64(uriString: String): String {
+        return try {
+            MediaGalleryHelper.readUriAsDataUrl(context, uriString)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            ""
+        }
+    }
+
+    @JavascriptInterface
+    fun openSystemFilePicker() {
+        MainActivity.launchSystemFilePicker()
     }
 
     private fun fetchAndPersistFcmToken() {

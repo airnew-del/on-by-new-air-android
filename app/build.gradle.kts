@@ -10,8 +10,8 @@ android {
         applicationId = "com.aistudio.onnewair.krmxvp"
         minSdk = 21
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.0.6"
+        versionCode = 9
+        versionName = "2.0.7"
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
