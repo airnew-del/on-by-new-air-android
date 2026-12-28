@@ -160,6 +160,11 @@ class AndroidBridge(
         MainActivity.launchSystemFilePicker()
     }
 
+    @JavascriptInterface
+    fun downloadAndInstallUpdate(apkUrl: String) {
+        MainActivity.triggerUpdateDownload(apkUrl)
+    }
+
     private fun fetchAndPersistFcmToken() {
         try {
             if (FirebaseApp.getApps(context).isEmpty()) return

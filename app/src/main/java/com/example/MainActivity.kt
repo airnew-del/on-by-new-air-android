@@ -333,6 +333,11 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             e.printStackTrace()
         }
+        try {
+            handleProcessTextIntent(intent)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
 
         try {
             val savedUrl = savedInstanceState?.getString("last_url")?.takeIf {
@@ -675,6 +680,89 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun downloadAndInstallUpdate(apkUrl: String) {
+        val cleanUrl = apkUrl.trim().ifBlank { "https://on-newair.web.app/apk" }
+        if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) return
+
+        try {
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val request = DownloadManager.Request(Uri.parse(cleanUrl)).apply {
+                setTitle("Mise à jour ON")
+                setDescription("Téléchargement de la nouvelle version...")
+                setMimeType("application/vnd.android.package-archive")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalFilesDir(
+                    applicationContext,
+                    Environment.DIRECTORY_DOWNLOADS,
+                    "on-update-${System.currentTimeMillis()}.apk",
+                )
+            }
+            val downloadId = dm.enqueue(request)
+            Toast.makeText(this, "Téléchargement de la mise à jour...", Toast.LENGTH_SHORT).show()
+
+            // Register a BroadcastReceiver to trigger install when download completes
+            val onComplete = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+                    if (id == downloadId) {
+                        try {
+                            val query = DownloadManager.Query().setFilterById(downloadId)
+                            val cursor = dm.query(query)
+                            if (cursor != null && cursor.moveToFirst()) {
+                                val uriIdx = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+                                if (uriIdx >= 0) {
+                                    val uriString = cursor.getString(uriIdx)
+                                    if (!uriString.isNullOrBlank()) {
+                                        val apkUri = Uri.parse(uriString)
+                                        val file = java.io.File(apkUri.path ?: "")
+                                        if (file.exists()) {
+                                            val fileProviderUri = androidx.core.content.FileProvider.getUriForFile(
+                                                context,
+                                                "${context.packageName}.fileprovider",
+                                                file,
+                                            )
+                                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(fileProviderUri, "application/vnd.android.package-archive")
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(installIntent)
+                                        }
+                                    }
+                                }
+                                cursor.close()
+                            }
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                            Toast.makeText(context, "Échec du lancement de l'installateur.", Toast.LENGTH_LONG).show()
+                        }
+                        try {
+                            context.unregisterReceiver(this)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(
+                    onComplete,
+                    android.content.IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                    Context.RECEIVER_EXPORTED,
+                )
+            } else {
+                registerReceiver(
+                    onComplete,
+                    android.content.IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                )
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            Toast.makeText(this, "Impossible d'initier la mise à jour.", Toast.LENGTH_SHORT).show()
+            openExternalUri(Uri.parse(cleanUrl))
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -687,6 +775,41 @@ class MainActivity : AppCompatActivity() {
             handleIncomingShareIntent(intent)
         } catch (e: Throwable) {
             e.printStackTrace()
+        }
+        try {
+            handleProcessTextIntent(intent)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
+    private fun handleProcessTextIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action != Intent.ACTION_PROCESS_TEXT) return
+        val text = intent.getStringExtra(Intent.EXTRA_PROCESS_TEXT).orEmpty()
+        if (text.isBlank()) return
+
+        val payload = JSONObject().apply {
+            put("text", text)
+            put("timestamp", System.currentTimeMillis())
+        }.toString()
+
+        val quoted = JSONObject.quote(payload)
+        val script = "(function(d){window.__ON_PROCESS_TEXT__=d;window.dispatchEvent(new CustomEvent('on-process-text',{detail:d}));})(JSON.parse($quoted));"
+        
+        if (webPageLoaded) {
+            evaluateJsSafely(script)
+        } else {
+            // Queue until page loads
+            scope.launch {
+                for (i in 0..30) {
+                    if (webPageLoaded) {
+                        evaluateJsSafely(script)
+                        break
+                    }
+                    kotlinx.coroutines.delay(200L)
+                }
+            }
         }
     }
 
@@ -1118,6 +1241,13 @@ class MainActivity : AppCompatActivity() {
                     mimetype = mimeType,
                     customFileName = fileName.ifBlank { null },
                 )
+            }
+        }
+
+        fun triggerUpdateDownload(apkUrl: String) {
+            mainHandler.post {
+                val act = activeInstance?.get() ?: return@post
+                act.downloadAndInstallUpdate(apkUrl)
             }
         }
     }

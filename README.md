@@ -1,23 +1,25 @@
 # ON by New Air (Android WebView Container)
 
-Conteneur Android natif plein écran (`Kotlin` + `WebView`, `versionCode 12` / `2.1.0`) pour l'application **ON by New Air** (`https://on-newair.web.app/`), avec nom court **ON**, icônes adaptatives intégrées (sans coupure ni rognage), avatars de notification circulaires parfaits (avec fallback sur initiale élégante et zéro rond noir), cache hors-ligne intelligent et publication automatique sur GitHub Releases.
+Conteneur Android natif plein écran (`Kotlin` + `WebView`, `versionCode 14` / `2.1.2`) pour l'application **ON** (`https://on-newair.web.app/`), avec intégration du menu contextuel système **"Demander à Jeanne IA"** (ACTION_PROCESS_TEXT), mise à jour en 1 clic, cache hors-ligne total, notifications push circulaires parfaites et publication automatique sur GitHub Releases.
 
 ## Fonctionnalités natives Android
 
+- **"Demander à Jeanne IA" (Menu contextuel de sélection de texte)** :
+  - Lorsque l'utilisateur sélectionne du texte n'importe où sur son téléphone (dans un autre navigateur, WhatsApp, PDF, SMS, etc.) et clique sur les trois petits points du menu contextuel, l'application **ON** apparaît parmi les propositions aux côtés des autres IA (ChatGPT, Claude, Grok...).
+  - En cliquant sur **Demander à Jeanne IA**, le texte sélectionné est transmis instantanément à l'application via l'événement `window.addEventListener('on-process-text', ...)` / `window.__ON_PROCESS_TEXT__`, ouvrant directement Jeanne IA avec le texte sélectionné prêt à être analysé ou expliqué.
+- **Mise à jour intégrée en 1 clic** :
+  - `AndroidBridge.downloadAndInstallUpdate(apkUrl)` télécharge automatiquement l'APK via `DownloadManager` et déclenche l'installateur natif via `FileProvider`.
 - **Nom officiel court** : Nom affiché sous l'icône défini sur **`ON`** dans `strings.xml`.
 - **Icônes adaptatives sans rognage (`ic_launcher` & `ic_launcher_round`)** :
-  - Arrière-plan élégant sombre `#090D16`.
-  - Foreground intégré avec un `inset` de **18%** garantissant que le logo reste 100 % visible en entier au centre, sans jamais être coupé sur les bords ronds des téléphones.
+  - Arrière-plan sombre `#090D16` et marges de sécurité garantissant que le logo reste 100 % visible.
 - **Notifications Push Circulaires Parfaites (Zéro Rond Noir)** :
-  - Téléchargement sécurisé des avatars `senderAvatar` (timeout de 3 secondes) convertis en bitmaps circulaires parfaits (`ARGB_8888`).
-  - En cas d'absence d'avatar, de délai dépassé ou d'erreur réseau, génération automatique d'un badge circulaire coloré (fond bleu vif `#3B82F6` avec l'initiale de l'expéditeur en blanc), éliminant tout rond noir ou carré disgracieux.
+  - Avatars circulaires avec fallback sur initiale colorée en bleu vif (`#3B82F6`).
 - **Cache WebView Hors-Ligne Total** :
-  - Vérification réseau `ConnectivityManager` et bascule instantanée en `LOAD_CACHE_ELSE_NETWORK` en cas d'absence de réseau, interdisant l'affichage de l'erreur grise d'Android.
+  - Bascule instantanée en `LOAD_CACHE_ELSE_NETWORK` hors-ligne, interdisant l'affichage de l'erreur grise d'Android.
 - **Stabilité Release maximale** :
   - `isMinifyEnabled = false` et `isShrinkResources = false` dans `app/build.gradle.kts`.
   - Signatures APK **V1 + V2 + V3**, `minSdk = 21`, `targetSdk = 35`, `splits { abi { isEnable = false } }`.
   - Aucun `SwipeRefreshLayout` / Pull-to-Refresh (`overScrollMode = View.OVER_SCROLL_NEVER`).
-- **Sélecteur multimédia rapide (Galerie + « Plus 📁 »)** & **Réception du menu Partager (`ACTION_SEND`)**.
 
 ## Compilation locale & Publication GitHub Releases
 
