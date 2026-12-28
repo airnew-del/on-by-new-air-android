@@ -1,28 +1,23 @@
 # ON by New Air (Android WebView Container)
 
-Conteneur Android natif plein écran (`Kotlin` + `WebView`, `versionCode 11` / `2.0.9`) pour l'application **ON by New Air** (`https://on-newair.web.app/`), avec verrouillage complet du cache WebView hors-ligne, notifications push enrichies, partage Android entrant, galerie multimédia native et publication automatique sur GitHub Releases.
+Conteneur Android natif plein écran (`Kotlin` + `WebView`, `versionCode 12` / `2.1.0`) pour l'application **ON by New Air** (`https://on-newair.web.app/`), avec nom court **ON**, icônes adaptatives intégrées (sans coupure ni rognage), avatars de notification circulaires parfaits (avec fallback sur initiale élégante et zéro rond noir), cache hors-ligne intelligent et publication automatique sur GitHub Releases.
 
 ## Fonctionnalités natives Android
 
-- **Cache WebView Hors-Ligne Total & Zéro Erreur Réseau** :
-  - Paramètres activés : `domStorageEnabled = true`, `databaseEnabled = true`, `allowFileAccess = true`.
-  - Vérification intelligente avec `ConnectivityManager` : utilise `WebSettings.LOAD_DEFAULT` en ligne et force `WebSettings.LOAD_CACHE_ELSE_NETWORK` hors-ligne.
-  - Dans `WebViewClient.onReceivedError`, si la trame principale échoue sans Internet, l'application **interdit formellement l'affichage de la page d'erreur grise d'Android**, force immédiatement `LOAD_CACHE_ELSE_NETWORK` et recharge instantanément depuis le cache local.
+- **Nom officiel court** : Nom affiché sous l'icône défini sur **`ON`** dans `strings.xml`.
+- **Icônes adaptatives sans rognage (`ic_launcher` & `ic_launcher_round`)** :
+  - Arrière-plan élégant sombre `#090D16`.
+  - Foreground intégré avec un `inset` de **18%** garantissant que le logo reste 100 % visible en entier au centre, sans jamais être coupé sur les bords ronds des téléphones.
+- **Notifications Push Circulaires Parfaites (Zéro Rond Noir)** :
+  - Téléchargement sécurisé des avatars `senderAvatar` (timeout de 3 secondes) convertis en bitmaps circulaires parfaits (`ARGB_8888`).
+  - En cas d'absence d'avatar, de délai dépassé ou d'erreur réseau, génération automatique d'un badge circulaire coloré (fond bleu vif `#3B82F6` avec l'initiale de l'expéditeur en blanc), éliminant tout rond noir ou carré disgracieux.
+- **Cache WebView Hors-Ligne Total** :
+  - Vérification réseau `ConnectivityManager` et bascule instantanée en `LOAD_CACHE_ELSE_NETWORK` en cas d'absence de réseau, interdisant l'affichage de l'erreur grise d'Android.
 - **Stabilité Release maximale** :
-  - `isMinifyEnabled = false` et `isShrinkResources = false` dans `app/build.gradle.kts` pour préserver les SDK OneSignal, Firebase et `@JavascriptInterface`.
+  - `isMinifyEnabled = false` et `isShrinkResources = false` dans `app/build.gradle.kts`.
   - Signatures APK **V1 + V2 + V3**, `minSdk = 21`, `targetSdk = 35`, `splits { abi { isEnable = false } }`.
-  - Protection anti-crash au démarrage (`try/catch(Throwable)` dans `OnApplication` et `MainActivity`) + récupération automatique en cas de perte du processus moteur WebView (`onRenderProcessGone`).
   - Aucun `SwipeRefreshLayout` / Pull-to-Refresh (`overScrollMode = View.OVER_SCROLL_NEVER`).
-  - Autorisation directe du microphone (`RECORD_AUDIO` + `WebChromeClient.onPermissionRequest`) pour `on-newair.web.app` et `appassets.androidplatform.net`.
-- **Sélecteur multimédia rapide (Galerie + « Plus 📁 »)** :
-  - `WebChromeClient.onShowFileChooser` propose un sélecteur combinant l'accès direct à la **Galerie** (`ACTION_PICK` multi-sélection) et l'option **« Plus / Explorer tous les fichiers 📁 »** (`ACTION_OPEN_DOCUMENT` pour tous les dossiers, Téléchargements, Audio, PDF et carte SD).
-- **Lecteur natif de galerie `MediaStore` via `AndroidBridge`** :
-  - `AndroidBridge.getDeviceMedia(limit, offset)` : demande la permission galerie (`READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` sur Android 13+, `READ_EXTERNAL_STORAGE` jusqu'à Android 12) puis retourne un JSON `[{ id, uri, type, thumbnail, duration, durationMs, name }]` avec miniatures JPEG `160x160`.
-  - `AndroidBridge.getMediaFileBase64(uriString)` : lit le fichier complet en Data URL Base64 depuis l'`Uri`.
-  - `AndroidBridge.openSystemFilePicker()` : ouvre l'explorateur système `*/*` et émet l'événement JS `on-native-files`.
-- **Réception du menu « Partager » d'Android (`ACTION_SEND` & `ACTION_SEND_MULTIPLE`)** :
-  - `MainActivity` (`launchMode="singleTask"`, `exported="true"`) reçoit texte, liens, images, vidéos, audio, PDF et fichiers multiples partagés depuis d'autres applications.
-  - Les données sont stockées dans `window.__ON_PENDING_SHARE__` et diffusées via `window.dispatchEvent(new CustomEvent('on-native-share', { detail }))`.
+- **Sélecteur multimédia rapide (Galerie + « Plus 📁 »)** & **Réception du menu Partager (`ACTION_SEND`)**.
 
 ## Compilation locale & Publication GitHub Releases
 

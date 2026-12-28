@@ -392,7 +392,7 @@ object OnNotificationHelper {
             "mood" -> payload.senderAvatar.ifBlank { payload.albumArt }
             else -> payload.senderAvatar
         }.ifBlank { DEFAULT_AVATAR_URL }
-        val avatarBitmap = loadCircularAvatar(context, avatarUrl)
+        val avatarBitmap = loadCircularAvatar(context, avatarUrl, payload.senderName)
         val avatarIcon = IconCompat.createWithBitmap(avatarBitmap)
 
         // Stack messages per chatId exactly like WhatsApp
@@ -697,27 +697,56 @@ object OnNotificationHelper {
             .apply()
     }
 
-    private fun loadCircularAvatar(context: Context, url: String): Bitmap {
-        val downloaded = if (url.startsWith("https://")) {
+    private fun loadCircularAvatar(context: Context, url: String, senderName: String = "ON"): Bitmap {
+        val cleanUrl = url.trim()
+        val downloaded = if (cleanUrl.startsWith("https://")) {
             try {
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3500
-                    readTimeout = 3500
+                val conn = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
                     doInput = true
                 }
                 conn.connect()
                 if (conn.responseCode in 200..299) {
                     conn.inputStream.use { BitmapFactory.decodeStream(it) }
                 } else null
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 null
             }
         } else null
 
-        val source = downloaded ?: BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
-            ?: Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF0B0B10.toInt()) }
+        if (downloaded != null) {
+            return toCircularBitmap(downloaded)
+        }
 
-        return toCircularBitmap(source)
+        // Fallback: generate a clean gradient blue circular bitmap with sender's initial
+        return generateInitialCircularBitmap(senderName)
+    }
+
+    private fun generateInitialCircularBitmap(name: String): Bitmap {
+        val size = 192
+        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // Background circle with nice gradient / vibrant blue
+        paint.color = 0xFF3B82F6.toInt() // Vibrant blue #3B82F6
+        val radius = size / 2f
+        canvas.drawCircle(radius, radius, radius, paint)
+
+        // Text initial
+        val initial = name.trim().take(1).uppercase().ifBlank { "O" }
+        paint.color = 0xFFFFFFFF.toInt()
+        paint.textSize = 88f
+        paint.textAlign = Paint.Align.CENTER
+        paint.isSubpixelText = true
+
+        val textBounds = Rect()
+        paint.getTextBounds(initial, 0, initial.length, textBounds)
+        val y = radius + (textBounds.height() / 2f) - textBounds.bottom
+
+        canvas.drawText(initial, radius, y, paint)
+        return output
     }
 
     private fun toCircularBitmap(bitmap: Bitmap): Bitmap {
